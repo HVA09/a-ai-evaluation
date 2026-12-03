@@ -36,7 +36,7 @@ class EvaluationRunner:
                     "estimated_cost": response.estimated_cost,
                 },
             )
-        except Exception as exc:  # Adapter failures are data in an evaluation run.
+        except Exception as exc:  # noqa: BLE001 - adapter failures become evaluation results.
             return EvaluationResult(
                 case_id=case.case_id,
                 provider=adapter.provider,
