@@ -12,10 +12,10 @@ from .models import EvaluationCase
 def validate_dataset(path: Path) -> int:
     payload = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(payload, list):
-        raise ValueError("Dataset root must be a JSON array")
+        raise TypeError("Dataset root must be a JSON array")
     for index, item in enumerate(payload):
         if not isinstance(item, dict):
-            raise ValueError(f"Case at index {index} must be an object")
+            raise TypeError(f"Case at index {index} must be an object")
         EvaluationCase(
             case_id=item["case_id"],
             prompt=item["prompt"],
