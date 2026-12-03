@@ -29,7 +29,7 @@ def test_evaluation_result_rejects_invalid_score(score):
 
 
 def test_evaluation_result_rejects_non_boolean_check_values():
-    with pytest.raises(ValueError, match="booleans"):
+    with pytest.raises(TypeError, match="booleans"):
         EvaluationResult("case-1", "provider", "model-v1", False, 0.0, "", 0.0, {"ok": 1})
 
 
