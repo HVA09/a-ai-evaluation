@@ -13,7 +13,7 @@ class EvaluationRunner:
     """Run cases against one adapter and produce serializable results."""
 
     def __init__(self, checks: Mapping[str, Check] | None = None) -> None:
-        self.checks = dict(checks or DEFAULT_CHECKS)
+        self.checks = dict(checks if checks is not None else DEFAULT_CHECKS)
 
     def run_case(self, adapter: ModelAdapter, case: EvaluationCase) -> EvaluationResult:
         try:
