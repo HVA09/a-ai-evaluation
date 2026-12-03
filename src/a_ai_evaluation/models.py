@@ -112,7 +112,7 @@ class EvaluationResult:
         for name, value in self.checks.items():
             _require_string("check name", name)
             if not isinstance(value, bool):
-                raise ValueError("check outcomes must be booleans")
+                raise TypeError("check outcomes must be booleans")
         if not isinstance(self.metrics, dict):
             raise TypeError("metrics must be a dictionary")
         for name, value in self.metrics.items():
