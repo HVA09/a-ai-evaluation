@@ -121,3 +121,31 @@ def test_lifecycle_events_do_not_accept_or_store_free_form_secrets(tmp_path):
     assert "security-team" in serialized
     assert "token" not in serialized.lower()
     assert "request_body" not in serialized
+
+
+def test_incident_cases_cli_supports_open_list_and_transition(tmp_path, capsys):
+    import json
+
+    from a_ai_evaluation.cli import main
+
+    audit = str(tmp_path / "audit.jsonl")
+    assert main([
+        "incident-cases", "--store", audit, "open", "CASE-CLI",
+        "--severity", "medium", "--alert-code", "session_revoked",
+        "--actor", "operator",
+    ]) == 0
+    opened = json.loads(capsys.readouterr().out)
+    assert opened["status"] == "open"
+
+    assert main([
+        "incident-cases", "--store", audit, "transition", "CASE-CLI",
+        "--status", "triaged", "--actor", "analyst",
+        "--expected-revision", "1",
+    ]) == 0
+    triaged = json.loads(capsys.readouterr().out)
+    assert triaged["status"] == "triaged"
+
+    assert main(["incident-cases", "--store", audit, "list"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed[0]["incident_id"] == "CASE-CLI"
+    assert listed[0]["revision"] == 2
