@@ -211,3 +211,63 @@ def test_experiments_import_cli_reports_existing_id(tmp_path, capsys):
         main(["experiments", "--store", str(target), "import", str(bundle)])
     assert error.value.code == 2
     assert "already exists during import" in capsys.readouterr().err
+
+
+
+def test_dataset_registry_cli_register_list_show_and_diff(tmp_path, capsys):
+    dataset_file = tmp_path / "dataset.json"
+    dataset_file.write_text(json.dumps({
+        "schema_version": "1.0",
+        "dataset_id": "support",
+        "version": "1.0",
+        "cases": [{"case_id": "greeting", "prompt": "Say hello"}],
+    }), encoding="utf-8")
+    store = tmp_path / "registry"
+
+    assert main([
+        "datasets", "--store", str(store), "register", str(dataset_file)
+    ]) == 0
+    assert '"version": "1.0"' in capsys.readouterr().out
+
+    dataset_file.write_text(json.dumps({
+        "schema_version": "1.0",
+        "dataset_id": "support",
+        "version": "2.0",
+        "cases": [
+            {"case_id": "greeting", "prompt": "Say hello"},
+            {"case_id": "farewell", "prompt": "Say goodbye"},
+        ],
+    }), encoding="utf-8")
+    assert main([
+        "datasets", "--store", str(store), "register", str(dataset_file)
+    ]) == 0
+    capsys.readouterr()
+
+    assert main(["datasets", "--store", str(store), "list"]) == 0
+    assert '"version": "2.0"' in capsys.readouterr().out
+    assert main(["datasets", "--store", str(store), "show", "support", "1.0"]) == 0
+    assert '"case_id": "greeting"' in capsys.readouterr().out
+    assert main([
+        "datasets", "--store", str(store), "diff", "support", "1.0", "2.0"
+    ]) == 0
+    assert '"farewell"' in capsys.readouterr().out
+
+
+def test_dataset_registry_cli_reports_duplicate_version(tmp_path, capsys):
+    import pytest
+
+    dataset_file = tmp_path / "dataset.json"
+    dataset_file.write_text(json.dumps({
+        "schema_version": "1.0",
+        "dataset_id": "support",
+        "version": "1.0",
+        "cases": [{"case_id": "greeting", "prompt": "Say hello"}],
+    }), encoding="utf-8")
+    store = tmp_path / "registry"
+    main(["datasets", "--store", str(store), "register", str(dataset_file)])
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit) as error:
+        main(["datasets", "--store", str(store), "register", str(dataset_file)])
+    assert error.value.code == 2
+    assert "already registered" in capsys.readouterr().err
