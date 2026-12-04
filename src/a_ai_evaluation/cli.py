@@ -146,7 +146,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    if raw_args and raw_args[0] not in {"validate", "datasets", "experiments", "-h", "--help"}:
+    if raw_args and raw_args[0] not in {"validate", "datasets", "experiments", "dashboard", "-h", "--help"}:
         # Backward compatibility: a-eval path/to/dataset.json
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
