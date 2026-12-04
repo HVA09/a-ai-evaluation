@@ -82,6 +82,22 @@ def build_parser() -> argparse.ArgumentParser:
     dataset_diff.add_argument("before_version")
     dataset_diff.add_argument("after_version")
 
+    dashboard = commands.add_parser("dashboard", help="serve the read-only local dashboard HTTP API")
+    dashboard.add_argument("--host", default="127.0.0.1", help="bind address (default: loopback only)")
+    dashboard.add_argument("--port", type=int, default=8765, help="TCP port (default: 8765)")
+    dashboard.add_argument(
+        "--datasets-store",
+        type=Path,
+        default=Path(".a-eval/datasets"),
+        help="dataset registry directory",
+    )
+    dashboard.add_argument(
+        "--experiments-store",
+        type=Path,
+        default=Path(".a-eval/experiments"),
+        help="experiment store directory",
+    )
+
     validate = commands.add_parser("validate", help="validate a JSON dataset")
     validate.add_argument("dataset", type=Path, help="JSON dataset to validate")
 
@@ -144,6 +160,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(raw_args)
+
+    if args.command == "dashboard":
+        from .http_api import serve_dashboard
+
+        try:
+            serve_dashboard(
+                args.datasets_store,
+                args.experiments_store,
+                host=args.host,
+                port=args.port,
+            )
+        except (OSError, TypeError, ValueError) as exc:
+            parser.error(f"cannot start dashboard API: {exc}")
+        return 0
 
     if args.command == "validate":
         count = validate_dataset(args.dataset)
