@@ -12,13 +12,13 @@ from .audit import read_audit_events
 
 def _positive_integer(value: int, name: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise ValueError(f"{name} must be a positive integer")
+        raise TypeError(f"{name} must be an integer") if not isinstance(value, int) or isinstance(value, bool) else ValueError(f"{name} must be a positive integer")
     return value
 
 
 def _event_time(value: Any) -> datetime:
     if not isinstance(value, str):
-        raise RuntimeError("security audit event has an invalid timestamp")
+        raise TypeError("security audit event timestamp must be a string")
     try:
         parsed = datetime.fromisoformat(value)
     except ValueError as exc:
@@ -74,7 +74,7 @@ def evaluate_security_alerts(
             continue
         details = event.get("details")
         if not isinstance(details, dict):
-            raise RuntimeError("security audit event has invalid HTTP details")
+            raise TypeError("security audit event HTTP details must be an object")
         status = details.get("status")
         actor = event.get("actor")
         if status in thresholds and isinstance(actor, str) and actor:
@@ -99,7 +99,7 @@ def evaluate_security_alerts(
         event_type = event.get("event_type")
         details = event.get("details")
         if not isinstance(details, dict):
-            raise RuntimeError("security audit event details must be an object")
+            raise TypeError("security audit event details must be an object")
         if event_type == "api_key.role_changed":
             new_role = details.get("new_role")
             elevated = new_role == "admin"
