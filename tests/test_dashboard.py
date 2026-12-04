@@ -63,7 +63,7 @@ def test_dashboard_compare_and_rank_reuse_existing_contracts(tmp_path):
     comparison = dashboard_compare(["baseline", "candidate"], store)
     ranking = dashboard_rank(["baseline", "candidate"], store)
     assert comparison["report_type"] == "historical_experiment_comparison"
-    assert ranking["report_type"] == "experiment_ranking"
+    assert ranking["report_type"] == "historical_experiment_ranking"
 
 
 def test_dashboard_regression_detects_candidate_degradation(tmp_path):
