@@ -18,6 +18,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .api_keys import authenticate_api_key, list_api_keys
+from .sessions import authenticate_session
 from .dashboard import (
     dashboard_compare,
     dashboard_datasets,
@@ -30,6 +31,7 @@ from .dashboard import (
 TOKEN_ENV = "A_EVAL_API_TOKEN"
 TOKEN_FILE_ENV = "A_EVAL_API_TOKEN_FILE"
 API_KEYS_FILE_ENV = "A_EVAL_API_KEYS_FILE"
+SESSIONS_FILE_ENV = "A_EVAL_SESSIONS_FILE"
 MIN_TOKEN_LENGTH = 32
 
 
@@ -109,6 +111,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     experiment_store: str | Path = ".a-eval/experiments"
     api_token: str | None
     api_keys_file: str | Path | None
+    sessions_file: str | Path | None
     api_scopes: frozenset[str]
     rate_limiter: InMemoryRateLimiter
     server_version = "a-ai-evaluation-dashboard/1.0"
@@ -139,7 +142,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             return False
         if self.api_keys_file is not None:
             try:
-                scopes = authenticate_api_key(self.api_keys_file, supplied)
+                if supplied.startswith("aesess_") and self.sessions_file is not None:
+                    scopes = authenticate_session(self.sessions_file, self.api_keys_file, supplied)
+                else:
+                    scopes = authenticate_api_key(self.api_keys_file, supplied)
             except RuntimeError:
                 return False
             if scopes is None:
@@ -286,6 +292,7 @@ def make_dashboard_handler(
     *,
     api_token: str | None = None,
     api_keys_file: str | Path | None = None,
+    sessions_file: str | Path | None = None,
     rate_limit: int = DEFAULT_RATE_LIMIT,
     rate_window_seconds: float = DEFAULT_RATE_WINDOW_SECONDS,
 ) -> type[DashboardRequestHandler]:
@@ -302,6 +309,7 @@ def make_dashboard_handler(
             "experiment_store": Path(experiment_store),
             "api_token": api_token,
             "api_keys_file": Path(api_keys_file).expanduser() if api_keys_file is not None else None,
+            "sessions_file": Path(sessions_file).expanduser() if sessions_file is not None else None,
             "api_scopes": frozenset(),
             "rate_limiter": InMemoryRateLimiter(
                 limit=rate_limit, window_seconds=rate_window_seconds
@@ -336,7 +344,15 @@ def serve_dashboard(
         key_records = list_api_keys(keys_file)
         if not any(not record["revoked"] for record in key_records):
             raise RuntimeError("dashboard API key store has no active keys")
-        handler = make_dashboard_handler(registry_dir, experiment_store, api_keys_file=keys_file)
+        sessions_file = os.environ.get(SESSIONS_FILE_ENV, ".a-eval/sessions.json")
+        sessions_path = Path(sessions_file).expanduser()
+        if sessions_path.exists():
+            from .sessions import list_sessions
+            list_sessions(sessions_path)
+        handler = make_dashboard_handler(
+            registry_dir, experiment_store, api_keys_file=keys_file,
+            sessions_file=sessions_path,
+        )
     else:
         api_token = load_api_token()
         handler = make_dashboard_handler(registry_dir, experiment_store, api_token=api_token)
