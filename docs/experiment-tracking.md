@@ -93,3 +93,32 @@ measured metrics, and an explanation when cost is excluded. This is a relative
 ranking of the selected runs, not a statistical significance test or a guarantee
 of performance on other datasets. Runs must share the same dataset fingerprint
 and ordered case IDs. Callers can supply non-negative custom weights.
+
+## Command-line access
+
+The `a-eval` command can inspect the local experiment store without writing
+Python code. The default store is `.a-eval/experiments`; override it with
+`--store`:
+
+```bash
+# Keep the existing dataset validation command
+a-eval datasets/smoke.json
+a-eval validate datasets/smoke.json
+
+# List and inspect saved runs
+a-eval experiments list
+a-eval experiments --store ./my-runs list
+a-eval experiments --store ./my-runs show run-id
+
+# Compare and rank two or more saved runs
+a-eval experiments --store ./my-runs compare run-a run-b
+a-eval experiments --store ./my-runs rank run-a run-b
+
+# Set custom criterion weights
+a-eval experiments --store ./my-runs rank run-a run-b \
+  --quality-weight 0.6 --speed-weight 0.3 --cost-weight 0.1
+```
+
+List output is concise; show, compare, and rank emit JSON for scripting and
+redirection. These commands only read existing experiment records; they do not
+invoke models, create new experiments, or contact providers.
