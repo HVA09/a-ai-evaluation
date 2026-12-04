@@ -76,3 +76,27 @@ def test_key_and_session_lifecycle_events_never_include_secrets(tmp_path):
         "api_key.created", "session.created", "api_key.role_changed",
         "session.revoked", "api_key.revoked",
     ]
+
+
+def test_audit_cli_verifies_and_lists_events(tmp_path, monkeypatch, capsys):
+    from a_ai_evaluation.cli import main
+
+    audit = tmp_path / "cli-audit.jsonl"
+    monkeypatch.setenv("A_EVAL_AUDIT_LOG_FILE", str(audit))
+    keys = tmp_path / "keys.json"
+    assert main([
+        "dashboard-keys", "--store", str(keys), "create",
+        "--name", "audit-cli", "--role", "viewer",
+    ]) == 0
+    created = json.loads(capsys.readouterr().out)
+    assert created["role"] == "viewer"
+
+    assert main(["audit", "verify"]) == 0
+    verified = json.loads(capsys.readouterr().out)
+    assert verified["valid"] is True
+    assert verified["event_count"] == 1
+
+    assert main(["audit", "list", "--limit", "5"]) == 0
+    events = json.loads(capsys.readouterr().out)
+    assert events[0]["event_type"] == "api_key.created"
+    assert created["secret"] not in json.dumps(events)
