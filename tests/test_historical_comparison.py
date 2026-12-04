@@ -109,3 +109,34 @@ def test_ranking_rejects_invalid_weights(tmp_path):
 
     with pytest.raises(ValueError, match="weight"):
         rank_experiments(["run-a", "run-b"], tmp_path, weights={"quality": -1})
+
+
+
+def test_historical_comparison_rejects_duplicate_case_ids(tmp_path):
+    duplicate_cases = _report()
+    duplicate_cases["results"][1]["case_id"] = "a"
+    save_experiment(duplicate_cases, tmp_path, experiment_id="run-duplicate")
+    save_experiment(_report("model-b"), tmp_path, experiment_id="run-b")
+
+    with pytest.raises(ValueError, match="unique case IDs"):
+        compare_experiments(["run-duplicate", "run-b"], tmp_path)
+
+
+def test_historical_comparison_rejects_non_finite_latency(tmp_path):
+    import math
+
+    invalid_latency = _report()
+    invalid_latency["results"][0]["latency_ms"] = math.inf
+    save_experiment(invalid_latency, tmp_path, experiment_id="run-infinite")
+    save_experiment(_report("model-b"), tmp_path, experiment_id="run-b")
+
+    with pytest.raises(ValueError, match="finite and non-negative"):
+        compare_experiments(["run-infinite", "run-b"], tmp_path)
+
+
+def test_ranking_rejects_explicit_empty_weights(tmp_path):
+    save_experiment(_report(), tmp_path, experiment_id="run-a")
+    save_experiment(_report("model-b"), tmp_path, experiment_id="run-b")
+
+    with pytest.raises(ValueError, match="weights"):
+        rank_experiments(["run-a", "run-b"], tmp_path, weights={})
