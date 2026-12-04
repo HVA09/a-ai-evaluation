@@ -1,6 +1,14 @@
 """A AI Evaluation public package."""
 
 from .benchmark import run_benchmark
+from .dashboard import (
+    dashboard_compare,
+    dashboard_datasets,
+    dashboard_experiments,
+    dashboard_overview,
+    dashboard_rank,
+    dashboard_regression,
+)
 from .dataset import (
     DatasetSnapshot,
     compare_datasets,
@@ -38,6 +46,12 @@ __all__ = [
     "build_comparison_report",
     "compare_datasets",
     "compare_experiments",
+    "dashboard_compare",
+    "dashboard_datasets",
+    "dashboard_experiments",
+    "dashboard_overview",
+    "dashboard_rank",
+    "dashboard_regression",
     "dataset_fingerprint",
     "dataset_from_payload",
     "detect_regressions",
