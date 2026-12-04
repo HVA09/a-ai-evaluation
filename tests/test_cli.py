@@ -116,3 +116,57 @@ def test_experiments_save_command_rejects_non_object_metadata(tmp_path):
             str(report_path), "--metadata", '["not", "an", "object"]',
         ])
     assert error.value.code == 2
+
+
+
+def test_experiments_save_rejects_non_standard_json_constants(tmp_path):
+    import pytest
+
+    report_path = tmp_path / "report.json"
+    report_path.write_text('{"schema_version":"1.0","invalid":NaN}', encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(["experiments", "--store", str(tmp_path / "store"), "save", str(report_path)])
+    assert error.value.code == 2
+
+
+def test_experiments_save_rejects_duplicate_json_keys(tmp_path):
+    import pytest
+
+    report_path = tmp_path / "report.json"
+    report_path.write_text(
+        '{"schema_version":"1.0","schema_version":"2.0"}',
+        encoding="utf-8",
+    )
+
+    with pytest.raises(SystemExit) as error:
+        main(["experiments", "--store", str(tmp_path / "store"), "save", str(report_path)])
+    assert error.value.code == 2
+
+
+def test_experiments_save_rejects_non_object_report(tmp_path):
+    import pytest
+
+    report_path = tmp_path / "report.json"
+    report_path.write_text('[{"case_id":"one"}]', encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main(["experiments", "--store", str(tmp_path / "store"), "save", str(report_path)])
+    assert error.value.code == 2
+
+
+def test_experiments_save_reports_duplicate_id_without_traceback(tmp_path, capsys):
+    import pytest
+
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(_report("model-save", 12.0)), encoding="utf-8")
+    store = tmp_path / "store"
+    save_experiment(_report("model-save", 12.0), store, experiment_id="existing")
+
+    with pytest.raises(SystemExit) as error:
+        main([
+            "experiments", "--store", str(store), "save", str(report_path),
+            "--id", "existing",
+        ])
+    assert error.value.code == 2
+    assert "already exists" in capsys.readouterr().err
