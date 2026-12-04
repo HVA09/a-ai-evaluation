@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from getpass import getpass
 from pathlib import Path
 
-from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key, set_api_key_role\nfrom .audit import read_audit_events, verify_audit_log
+from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key, set_api_key_role
+from .audit import read_audit_events, verify_audit_log
 from .dataset import load_dataset
 from .dataset_registry import (
     diff_registered_datasets,
@@ -103,7 +105,15 @@ def build_parser() -> argparse.ArgumentParser:
     key_role.add_argument("key_id")
     key_role.add_argument("role", choices=sorted(ROLES))
 
-    audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")\n    audit_commands.add_argument("--store", type=Path, default=Path(".a-eval/security-audit.jsonl"),\n                                help="security audit log path")\n    audit_subcommands = audit_commands.add_subparsers(dest="audit_command", required=True)\n    audit_subcommands.add_parser("verify", help="verify the complete audit hash chain")\n    audit_list = audit_subcommands.add_parser("list", help="show verified audit events")\n    audit_list.add_argument("--limit", type=int, default=100, help="maximum newest events to show")\n\n    session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
+    audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")\n    audit_commands.add_argument("--store", type=Path, default=Path(".a-eval/security-audit.jsonl"),\n                                help="security audit log path")\n    audit_subcommands = audit_commands.add_subparsers(dest="audit_command", required=True)\n    audit_subcommands.add_parser("verify", help="verify the complete audit hash chain")\n    audit_list = audit_subcommands.add_parser("list", help="show verified audit events")\n    audit_list.add_argument("--limit", type=int, default=100, help="maximum newest events to show")\n\n    audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")
+    audit_commands.add_argument("--store", type=Path, default=Path(".a-eval/security-audit.jsonl"),
+                                help="security audit log path")
+    audit_subcommands = audit_commands.add_subparsers(dest="audit_command", required=True)
+    audit_subcommands.add_parser("verify", help="verify the complete audit hash chain")
+    audit_list = audit_subcommands.add_parser("list", help="show verified audit events")
+    audit_list.add_argument("--limit", type=int, default=100, help="maximum newest events to show")
+
+    session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
     session_commands.add_argument("--store", type=Path, default=Path(".a-eval/sessions.json"),
                                   help="session store path")
     session_commands.add_argument("--keys-store", type=Path, default=Path(".a-eval/api-keys.json"),
@@ -161,6 +171,20 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(raw_args)
+
+    audit_path = Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")).expanduser()
+
+    if args.command == "audit":
+        try:
+            if args.audit_command == "verify":
+                _json_print(verify_audit_log(args.store))
+            elif args.audit_command == "list":
+                if not isinstance(args.limit, int) or args.limit < 1:
+                    parser.error("--limit must be a positive integer")
+                _json_print(read_audit_events(args.store)[-args.limit:])
+        except (RuntimeError, OSError, ValueError) as exc:
+            parser.error(f"cannot inspect security audit log: {exc}")
+        return 0
 
     if args.command == "dashboard-keys":
         try:
