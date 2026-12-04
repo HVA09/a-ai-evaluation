@@ -1,8 +1,6 @@
-from datetime import UTC, datetime
-
 import pytest
 
-from a_ai_evaluation.audit import append_audit_event, verify_audit_log
+from a_ai_evaluation.audit import verify_audit_log
 from a_ai_evaluation.incident_lifecycle import (
     list_incident_cases,
     open_incident_case,
