@@ -1,11 +1,19 @@
-"""Command-line entry point for validating evaluation datasets."""
+"""Command-line tools for datasets and saved evaluation experiments."""
 
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
+from typing import Sequence
 
 from .dataset import load_dataset
+from .experiments import (
+    compare_experiments,
+    list_experiments,
+    load_experiment,
+    rank_experiments,
+)
 
 
 def validate_dataset(path: Path) -> int:
@@ -13,13 +21,110 @@ def validate_dataset(path: Path) -> int:
     return len(load_dataset(path).cases)
 
 
-def main() -> None:
-    parser = argparse.ArgumentParser(prog="a-eval")
-    parser.add_argument("dataset", type=Path, help="JSON dataset to validate")
-    args = parser.parse_args()
-    count = validate_dataset(args.dataset)
-    print(f"Valid dataset: {count} case(s)")
+def _json_print(value: object) -> None:
+    print(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False))
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="a-eval",
+        description="Validate datasets and inspect saved AI evaluation experiments.",
+    )
+    commands = parser.add_subparsers(dest="command")
+
+    validate = commands.add_parser("validate", help="validate a JSON dataset")
+    validate.add_argument("dataset", type=Path, help="JSON dataset to validate")
+
+    experiments = commands.add_parser("experiments", help="manage saved experiment records")
+    experiments.add_argument(
+        "--store",
+        type=Path,
+        default=Path(".a-eval/experiments"),
+        help="experiment store directory (default: .a-eval/experiments)",
+    )
+    experiment_commands = experiments.add_subparsers(
+        dest="experiment_command", required=True
+    )
+    experiment_commands.add_parser("list", help="list saved experiments")
+
+    show = experiment_commands.add_parser("show", help="show one saved experiment")
+    show.add_argument("experiment_id")
+
+    compare = experiment_commands.add_parser("compare", help="compare saved experiments")
+    compare.add_argument("experiment_ids", nargs="+", help="at least two experiment IDs")
+
+    rank = experiment_commands.add_parser("rank", help="rank saved experiments")
+    rank.add_argument("experiment_ids", nargs="+", help="at least two experiment IDs")
+    rank.add_argument("--quality-weight", type=float, default=0.5)
+    rank.add_argument("--speed-weight", type=float, default=0.3)
+    rank.add_argument("--cost-weight", type=float, default=0.2)
+
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run the CLI; the original positional dataset validation remains supported."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command is None:
+        # Backward compatibility: a-eval path/to/dataset.json
+        legacy = argparse.ArgumentParser(prog="a-eval")
+        legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
+        legacy_args = legacy.parse_args(argv)
+        count = validate_dataset(legacy_args.dataset)
+        print(f"Valid dataset: {count} case(s)")
+        return 0
+
+    if args.command == "validate":
+        count = validate_dataset(args.dataset)
+        print(f"Valid dataset: {count} case(s)")
+        return 0
+
+    if args.experiment_command == "list":
+        records = list_experiments(args.store)
+        if not records:
+            print("No experiments found.")
+            return 0
+        for record in records:
+            report = record["report"]
+            summary = report.get("summary", {})
+            results = report.get("results", [])
+            identity = "unknown"
+            if results and isinstance(results[0], dict):
+                identity = f"{results[0].get('provider', 'unknown')}/{results[0].get('model', 'unknown')}"
+            print(
+                f"{record['experiment_id']}  {identity}  "
+                f"pass_rate={summary.get('pass_rate', 'n/a')}  "
+                f"mean_latency_ms={summary.get('mean_latency_ms', 'n/a')}  "
+                f"{record.get('created_at', '')}"
+            )
+        return 0
+
+    if args.experiment_command == "show":
+        _json_print(load_experiment(args.experiment_id, args.store))
+        return 0
+
+    if args.experiment_command == "compare":
+        if len(args.experiment_ids) < 2:
+            parser.error("experiments compare requires at least two experiment IDs")
+        _json_print(compare_experiments(args.experiment_ids, args.store))
+        return 0
+
+    if args.experiment_command == "rank":
+        if len(args.experiment_ids) < 2:
+            parser.error("experiments rank requires at least two experiment IDs")
+        weights = {
+            "quality": args.quality_weight,
+            "speed": args.speed_weight,
+            "cost": args.cost_weight,
+        }
+        _json_print(rank_experiments(args.experiment_ids, args.store, weights=weights))
+        return 0
+
+    parser.error("unknown command")
+    return 2
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
