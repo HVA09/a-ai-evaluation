@@ -90,3 +90,13 @@ A zero-latency baseline with positive candidate latency is flagged, while its
 relative increase is represented as null because the ratio is undefined.
 No historical runs are fabricated or persisted automatically: callers supply
 the baseline and candidate results explicitly.
+
+
+For strict provenance-aware comparisons, pass both `baseline_dataset` and
+`candidate_dataset` snapshots to `detect_regressions`. The detector requires
+both snapshots, verifies that their ordered content fingerprints match, and
+checks that result case IDs match the dataset order. This allows version labels
+to differ when the content is identical, while preventing a changed test set
+from being mistaken for a model regression. The regression report includes
+both dataset metadata records. If snapshots are omitted, only the result case
+IDs and ordering can be checked; dataset identity cannot be inferred.
