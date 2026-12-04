@@ -16,6 +16,19 @@ _REGISTRY_SCHEMA = "1.0"
 _LABEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON constant is not allowed: {value}")
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON object key: {key}")
+        result[key] = value
+    return result
+
+
 def _validate_label(value: str, name: str) -> str:
     if not isinstance(value, str) or not _LABEL.fullmatch(value) or value in {".", ".."}:
         raise ValueError(f"{name} must be 1-64 safe letters, digits, dots, underscores, or hyphens")
@@ -97,7 +110,11 @@ def load_registered_dataset(
     """Load a registered version and verify its stored content fingerprint."""
     path = _record_path(store_dir, dataset_id, version)
     try:
-        record = json.loads(path.read_text(encoding="utf-8"))
+        record = json.loads(
+            path.read_text(encoding="utf-8"),
+            parse_constant=_reject_json_constant,
+            object_pairs_hook=_unique_json_object,
+        )
     except FileNotFoundError:
         raise FileNotFoundError(f"registered dataset not found: {dataset_id}@{version}") from None
     if not isinstance(record, dict) or record.get("registry_schema_version") != _REGISTRY_SCHEMA:
