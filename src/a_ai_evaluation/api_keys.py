@@ -1,6 +1,7 @@
 """Local multi-key authentication store for the dashboard API."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -107,7 +108,9 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
     secret = "aeval_" + secrets.token_urlsafe(36)
     target = Path(path).expanduser()
     with _LOCK:
-        data = _read(target) if target.exists() else {"schema_version": SCHEMA_VERSION, "keys": []}
+        existed = target.exists()
+        data = _read(target) if existed else {"schema_version": SCHEMA_VERSION, "keys": []}
+        original_data = copy.deepcopy(data)
         key_id = uuid.uuid4().hex[:16]
         record = {
             "key_id": key_id, "name": name.strip(), "token_sha256": _digest(secret),
@@ -117,9 +120,16 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
         data["keys"].append(record)
         _write(target, data, create=not target.exists())
         if audit_path is not None:
-            append_audit_event(audit_path, "api_key.created", actor="local_cli",
-                               details={"key_id": key_id, "name": name.strip(), "role": role,
-                                        "scopes": sorted(selected)})
+            try:
+                append_audit_event(audit_path, "api_key.created", actor="local_cli",
+                                   details={"key_id": key_id, "name": name.strip(), "role": role,
+                                            "scopes": sorted(selected)})
+            except Exception:
+                if existed:
+                    _write(target, original_data)
+                else:
+                    target.unlink(missing_ok=True)
+                raise
     return {"key_id": key_id, "name": name.strip(), "secret": secret, "role": role, "scopes": sorted(selected)}
 
 
@@ -134,6 +144,7 @@ def revoke_api_key(path: str | Path, key_id: str, *, audit_path: str | Path | No
         raise ValueError("key_id is required")
     with _LOCK:
         data = _read(path)
+        original_data = copy.deepcopy(data)
         matches = [item for item in data["keys"] if item["key_id"] == key_id]
         if not matches:
             raise KeyError("unknown API key ID")
@@ -141,8 +152,12 @@ def revoke_api_key(path: str | Path, key_id: str, *, audit_path: str | Path | No
         _write(path, data)
         safe_record = {key: value for key, value in matches[0].items() if key != "token_sha256"}
         if audit_path is not None:
-            append_audit_event(audit_path, "api_key.revoked", actor="local_cli",
-                               details={"key_id": key_id, "role": safe_record.get("role")})
+            try:
+                append_audit_event(audit_path, "api_key.revoked", actor="local_cli",
+                                   details={"key_id": key_id, "role": safe_record.get("role")})
+            except Exception:
+                _write(path, original_data)
+                raise
         return safe_record
 
 
@@ -155,6 +170,7 @@ def set_api_key_role(path: str | Path, key_id: str, role: str,
         raise ValueError("key_id is required")
     with _LOCK:
         data = _read(path)
+        original_data = copy.deepcopy(data)
         matches = [item for item in data["keys"] if item["key_id"] == key_id]
         if not matches:
             raise KeyError("unknown API key ID")
@@ -165,8 +181,12 @@ def set_api_key_role(path: str | Path, key_id: str, role: str,
         _write(path, data)
         safe_record = {key: value for key, value in record.items() if key != "token_sha256"}
         if audit_path is not None:
-            append_audit_event(audit_path, "api_key.role_changed", actor="local_cli",
-                               details={"key_id": key_id, "old_role": old_role, "new_role": role})
+            try:
+                append_audit_event(audit_path, "api_key.role_changed", actor="local_cli",
+                                   details={"key_id": key_id, "old_role": old_role, "new_role": role})
+            except Exception:
+                _write(path, original_data)
+                raise
         return safe_record
 
 
