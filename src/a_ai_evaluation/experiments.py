@@ -54,7 +54,7 @@ def save_experiment(
     if not isinstance(metadata_data, dict):
         raise TypeError("metadata must serialize to a JSON object")
 
-    identifier = _validate_id(experiment_id or uuid4().hex)
+    identifier = _validate_id(experiment_id if experiment_id is not None else uuid4().hex)
     record = {
         "record_schema_version": _RECORD_SCHEMA,
         "experiment_id": identifier,
