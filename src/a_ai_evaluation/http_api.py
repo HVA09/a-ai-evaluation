@@ -18,7 +18,6 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .api_keys import authenticate_api_key, list_api_keys
-from .sessions import authenticate_session
 from .dashboard import (
     dashboard_compare,
     dashboard_datasets,
@@ -27,6 +26,7 @@ from .dashboard import (
     dashboard_rank,
     dashboard_regression,
 )
+from .sessions import authenticate_session
 
 TOKEN_ENV = "A_EVAL_API_TOKEN"
 TOKEN_FILE_ENV = "A_EVAL_API_TOKEN_FILE"
