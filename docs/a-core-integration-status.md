@@ -73,3 +73,17 @@ Evaluation datasets are explicitly supplied and sanitized. Do not automatically 
 conversations, secrets, attachments, or production records. Do not log raw prompts/responses by
 default. Keep caller authentication, authorization, model allowlists, data policy, and budget
 enforcement in A Core.
+
+
+## Offline PoC contract compatibility added in A AI Evaluation
+
+The `a_ai_evaluation.a_core_poc_contract` module now validates the observed camelCase
+request/response envelope in memory only. It pins the observed PoC version string
+`2026-12-01`, rejects missing/unknown envelope fields, validates the known primitive fields,
+and exposes the six observed error identifiers as an allowlist.
+
+This is deliberately not a transport adapter. It performs no network I/O, has no endpoint or
+credential configuration, and does not authenticate caller/grant data. Response usage remains
+`inputCharacters`/`outputCharacters`; it is not mapped to token metrics. Provider identity
+and cost remain unknown. See [A Core PoC contract compatibility](a-core-poc-contract.md)
+and `tests/test_a_core_poc_contract.py`.
