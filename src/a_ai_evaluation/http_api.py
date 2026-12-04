@@ -28,7 +28,10 @@ from .dashboard import (
 
 TOKEN_ENV = "A_EVAL_API_TOKEN"
 TOKEN_FILE_ENV = "A_EVAL_API_TOKEN_FILE"
+API_KEYS_FILE_ENV = "A_EVAL_API_KEYS_FILE"
 MIN_TOKEN_LENGTH = 32
+
+from .api_keys import authenticate_api_key
 
 DEFAULT_RATE_LIMIT = 60
 DEFAULT_RATE_WINDOW_SECONDS = 60.0
@@ -104,7 +107,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     registry_dir: str | Path = ".a-eval/datasets"
     experiment_store: str | Path = ".a-eval/experiments"
-    api_token: str
+    api_token: str | None
+    api_keys_file: str | Path | None
+    api_scopes: frozenset[str]
     rate_limiter: InMemoryRateLimiter
     server_version = "a-ai-evaluation-dashboard/1.0"
 
@@ -130,12 +135,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     def _authorized(self) -> bool:
         header = self.headers.get("Authorization", "")
         scheme, separator, supplied = header.partition(" ")
-        return (
-            bool(separator)
-            and scheme.lower() == "bearer"
-            and bool(supplied)
-            and hmac.compare_digest(supplied, self.api_token)
-        )
+        if not separator or scheme.lower() != "bearer" or not supplied:
+            return False
+        if self.api_keys_file is not None:
+            scopes = authenticate_api_key(self.api_keys_file, supplied)
+            if scopes is None:
+                return False
+            self.api_scopes = frozenset(scopes)
+            return True
+        valid = self.api_token is not None and hmac.compare_digest(supplied, self.api_token)
+        self.api_scopes = frozenset({"overview:read", "datasets:read", "experiments:read", "compare:read", "rank:read", "regression:read"}) if valid else frozenset()
+        return valid
 
     def _require_authorization(self) -> bool:
         if self._authorized():
@@ -165,6 +175,19 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 })
                 return
             if not self._require_authorization():
+                return
+            required_scope = {
+                "/api/v1/overview": "overview:read",
+                "/api/v1/datasets": "datasets:read",
+                "/api/v1/experiments": "experiments:read",
+                "/api/v1/compare": "compare:read",
+                "/api/v1/rank": "rank:read",
+                "/api/v1/regression": "regression:read",
+            }.get(parsed.path)
+            if required_scope is not None and required_scope not in self.api_scopes:
+                self._send_json(HTTPStatus.FORBIDDEN, {
+                    "error": "forbidden", "message": "API key lacks the required scope"
+                })
                 return
         query = parse_qs(parsed.query, keep_blank_values=True)
         try:
@@ -239,6 +262,11 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if not self._require_authorization():
                 return
+            if "overview:read" not in self.api_scopes:
+                self._send_json(HTTPStatus.FORBIDDEN, {
+                    "error": "forbidden", "message": "API key lacks the required scope"
+                })
+                return
         self._send_json(
             HTTPStatus.METHOD_NOT_ALLOWED,
             {"error": "method_not_allowed", "message": "dashboard API is read-only"},
@@ -253,12 +281,15 @@ def make_dashboard_handler(
     registry_dir: str | Path = ".a-eval/datasets",
     experiment_store: str | Path = ".a-eval/experiments",
     *,
-    api_token: str,
+    api_token: str | None = None,
+    api_keys_file: str | Path | None = None,
     rate_limit: int = DEFAULT_RATE_LIMIT,
     rate_window_seconds: float = DEFAULT_RATE_WINDOW_SECONDS,
 ) -> type[DashboardRequestHandler]:
     """Create a handler bound to explicit local storage directories and a token."""
-    if not isinstance(api_token, str) or len(api_token) < MIN_TOKEN_LENGTH:
+    if (api_token is None) == (api_keys_file is None):
+        raise ValueError("configure exactly one of api_token or api_keys_file")
+    if api_token is not None and (not isinstance(api_token, str) or len(api_token) < MIN_TOKEN_LENGTH):
         raise ValueError(f"api_token must contain at least {MIN_TOKEN_LENGTH} characters")
     return type(
         "ConfiguredDashboardRequestHandler",
@@ -267,6 +298,8 @@ def make_dashboard_handler(
             "registry_dir": Path(registry_dir),
             "experiment_store": Path(experiment_store),
             "api_token": api_token,
+            "api_keys_file": Path(api_keys_file).expanduser() if api_keys_file is not None else None,
+            "api_scopes": frozenset(),
             "rate_limiter": InMemoryRateLimiter(
                 limit=rate_limit, window_seconds=rate_window_seconds
             ),
@@ -291,11 +324,17 @@ def serve_dashboard(
             raise ValueError("dashboard API must bind to a loopback address") from exc
         if not loopback:
             raise ValueError("dashboard API must bind to a loopback address")
-    api_token = load_api_token()
-    server = ThreadingHTTPServer(
-        (host, port),
-        make_dashboard_handler(registry_dir, experiment_store, api_token=api_token),
-    )
+    keys_file = os.environ.get(API_KEYS_FILE_ENV)
+    if keys_file:
+        if os.environ.get(TOKEN_ENV) or os.environ.get(TOKEN_FILE_ENV):
+            raise RuntimeError(f"configure only {API_KEYS_FILE_ENV} or the legacy token variables")
+        if not Path(keys_file).expanduser().is_file():
+            raise RuntimeError(f"API key store configured by {API_KEYS_FILE_ENV} does not exist")
+        handler = make_dashboard_handler(registry_dir, experiment_store, api_keys_file=keys_file)
+    else:
+        api_token = load_api_token()
+        handler = make_dashboard_handler(registry_dir, experiment_store, api_token=api_token)
+    server = ThreadingHTTPServer((host, port), handler)
     try:
         print(f"Dashboard API listening on http://{host}:{server.server_port}")
         server.serve_forever()
