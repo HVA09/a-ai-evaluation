@@ -268,3 +268,65 @@ def test_in_memory_rate_limiter_resets_and_bounds_client_state():
     assert limiter.allow("client-b") == (False, 10)
     now[0] = 111.0
     assert limiter.allow("client-b") == (True, 0)
+
+
+
+def test_http_api_persists_redacted_security_audit_events(tmp_path):
+    from a_ai_evaluation.audit import read_audit_events, verify_audit_log
+
+    registry, store = _seed(tmp_path)
+    audit = tmp_path / "security-audit.jsonl"
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        make_dashboard_handler(
+            registry, store, api_token=TEST_TOKEN, audit_file=audit,
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        assert _get(base, "/api/v1/overview?secret_query=do-not-record")[0] == 200
+        with pytest.raises(HTTPError) as denied:
+            _get(base, "/api/v1/overview", token="invalid-token-value-that-is-long-enough")
+        assert denied.value.code == 401
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+    events = read_audit_events(audit)
+    assert [event["details"]["status"] for event in events] == [200, 401]
+    assert all(event["event_type"] == "http.request" for event in events)
+    serialized = json.dumps(events)
+    assert TEST_TOKEN not in serialized
+    assert "secret_query" not in serialized
+    assert verify_audit_log(audit)["event_count"] == 2
+
+
+def test_http_api_fails_closed_when_audit_log_is_tampered(tmp_path):
+    from a_ai_evaluation.audit import append_audit_event
+
+    registry, store = _seed(tmp_path)
+    audit = tmp_path / "security-audit.jsonl"
+    append_audit_event(audit, "prior.event")
+    record = json.loads(audit.read_text())
+    record["event_type"] = "tampered"
+    audit.write_text(json.dumps(record) + "\\n")
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        make_dashboard_handler(
+            registry, store, api_token=TEST_TOKEN, audit_file=audit,
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(HTTPError) as unavailable:
+            _get(f"http://127.0.0.1:{server.server_port}", "/api/v1/overview")
+        assert unavailable.value.code == 503
+        assert json.loads(unavailable.value.read())["error"] == "audit_unavailable"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
