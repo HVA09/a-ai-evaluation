@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 from typing import Sequence
 
@@ -64,17 +65,18 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
-
-    if args.command is None:
+    raw_args = list(argv) if argv is not None else sys.argv[1:]
+    if raw_args and raw_args[0] not in {"validate", "experiments", "-h", "--help"}:
         # Backward compatibility: a-eval path/to/dataset.json
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
-        legacy_args = legacy.parse_args(argv)
+        legacy_args = legacy.parse_args(raw_args)
         count = validate_dataset(legacy_args.dataset)
         print(f"Valid dataset: {count} case(s)")
         return 0
+
+    parser = build_parser()
+    args = parser.parse_args(raw_args)
 
     if args.command == "validate":
         count = validate_dataset(args.dataset)
