@@ -31,6 +31,7 @@ from .experiments import (
     rank_experiments,
     save_experiment,
 )
+from .incident_lifecycle import list_incident_cases, open_incident_case, transition_incident_case
 from .incidents import build_incident_report
 from .models import EvaluationCase, EvaluationResult, ModelResponse
 from .pipeline import run_registered_benchmark
@@ -63,15 +64,18 @@ __all__ = [
     "export_experiments",
     "import_experiments",
     "list_experiments",
+    "list_incident_cases",
     "list_registered_datasets",
     "load_dataset",
     "load_experiment",
     "load_registered_dataset",
+    "open_incident_case",
     "rank_experiments",
     "register_dataset",
     "run_benchmark",
     "run_registered_benchmark",
     "save_experiment",
+    "transition_incident_case",
     "write_comparison_report",
 ]
 __version__ = "0.1.0"
