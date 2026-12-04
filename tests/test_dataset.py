@@ -26,9 +26,7 @@ def test_fingerprint_is_stable_and_sensitive_to_content_but_not_mapping_order():
 def test_legacy_array_and_versioned_envelope_are_supported():
     legacy = dataset_from_payload([{"case_id": "a", "prompt": "hello"}])
     versioned = dataset_from_payload({
-        "schema_version": "1.0",
-        "dataset_id": "support",
-        "version": "2.1",
+        "schema_version": "1.0", "dataset_id": "support", "version": "2.1",
         "cases": [{"case_id": "a", "prompt": "hello"}],
     })
     assert legacy.dataset_id is None
@@ -45,16 +43,8 @@ def test_dataset_rejects_duplicate_ids_and_partial_version_identity():
 
 
 def test_dataset_diff_reports_added_removed_changed_and_unchanged():
-    before = DatasetSnapshot(
-        (_case("keep", "same"), _case("edit", "old"), _case("remove", "gone")),
-        "suite",
-        "1",
-    )
-    after = DatasetSnapshot(
-        (_case("keep", "same"), _case("edit", "new"), _case("add", "new")),
-        "suite",
-        "2",
-    )
+    before = DatasetSnapshot((_case("keep", "same"), _case("edit", "old"), _case("remove", "gone")), "suite", "1")
+    after = DatasetSnapshot((_case("keep", "same"), _case("edit", "new"), _case("add", "new")), "suite", "2")
     diff = compare_datasets(before, after)
     assert diff["added"] == ["add"]
     assert diff["removed"] == ["remove"]
@@ -79,3 +69,10 @@ def test_report_can_embed_dataset_provenance_without_changing_schema_version():
     report = build_report([result], dataset=dataset)
     assert report["schema_version"] == "1.0"
     assert report["dataset"] == dataset.metadata()
+
+
+def test_report_rejects_dataset_provenance_when_case_order_does_not_match():
+    dataset = DatasetSnapshot((_case("a", "hello"), _case("b", "world")), "qa", "1")
+    results = [EvaluationResult("b", "fake", "v1", True, 1.0, "ok", 1.0, {})]
+    with pytest.raises(ValueError, match="same order"):
+        build_report(results, dataset=dataset)
