@@ -271,3 +271,36 @@ def test_dataset_registry_cli_reports_duplicate_version(tmp_path, capsys):
         main(["datasets", "--store", str(store), "register", str(dataset_file)])
     assert error.value.code == 2
     assert "already registered" in capsys.readouterr().err
+
+
+def test_dashboard_cli_dispatches_to_local_http_server(monkeypatch, tmp_path):
+    from a_ai_evaluation import http_api
+
+    calls = {}
+
+    def fake_serve(registry_dir, experiment_store, *, host, port):
+        calls.update(
+            registry_dir=registry_dir,
+            experiment_store=experiment_store,
+            host=host,
+            port=port,
+        )
+
+    monkeypatch.setattr(http_api, "serve_dashboard", fake_serve)
+    assert main([
+        "dashboard",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "9000",
+        "--datasets-store",
+        str(tmp_path / "datasets"),
+        "--experiments-store",
+        str(tmp_path / "experiments"),
+    ]) == 0
+    assert calls == {
+        "registry_dir": tmp_path / "datasets",
+        "experiment_store": tmp_path / "experiments",
+        "host": "127.0.0.1",
+        "port": 9000,
+    }
