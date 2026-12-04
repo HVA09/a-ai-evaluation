@@ -10,7 +10,7 @@ from .adapters import ModelAdapter
 from .benchmark import run_benchmark
 from .dataset_registry import load_registered_dataset
 from .experiments import save_experiment
-from .reporting import build_report
+from .reporting import build_comparison_report, build_report
 from .runner import EvaluationRunner
 
 
@@ -41,6 +41,8 @@ def run_registered_benchmark(
     snapshot = load_registered_dataset(dataset_id, dataset_version, registry_dir)
     results_by_adapter = run_benchmark(adapters, snapshot.cases, runner=runner)
     if experiment_ids is not None:
+        if any(not isinstance(key, str) for key in experiment_ids):
+            raise TypeError("experiment_ids keys must be adapter identity strings")
         unknown = set(experiment_ids) - set(results_by_adapter)
         if unknown:
             raise ValueError(f"experiment_ids contains unknown adapter identities: {sorted(unknown)}")
@@ -50,6 +52,7 @@ def run_registered_benchmark(
         if len(identifiers) != len(set(identifiers)):
             raise ValueError("experiment IDs must be unique")
 
+    comparison = build_comparison_report(results_by_adapter, dataset=snapshot)
     prepared = []
     for identity, results in results_by_adapter.items():
         report = build_report(results, dataset=snapshot)
@@ -80,6 +83,7 @@ def run_registered_benchmark(
 
     return {
         "dataset": snapshot.metadata(),
+        "comparison": comparison,
         "experiments": [
             {
                 "experiment_id": record["experiment_id"],
