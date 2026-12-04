@@ -28,6 +28,7 @@ from .experiments import (
     rank_experiments,
     save_experiment,
 )
+from .incident_lifecycle import list_incident_cases, open_incident_case, transition_incident_case
 from .incidents import build_incident_report
 from .rbac import ROLES
 from .security_alerts import evaluate_security_alerts
@@ -135,6 +136,24 @@ def build_parser() -> argparse.ArgumentParser:
     incidents.add_argument("--forbidden-threshold", type=int, default=5)
     incidents.add_argument("--rate-limit-threshold", type=int, default=10)
 
+    incident_cases = commands.add_parser("incident-cases", help="open, transition, and list audit-backed incident cases")
+    incident_cases.add_argument("--store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")),
+                                help="security audit log path")
+    case_commands = incident_cases.add_subparsers(dest="case_command", required=True)
+    case_commands.add_parser("list", help="list current incident cases")
+    case_open = case_commands.add_parser("open", help="open a case from a security alert")
+    case_open.add_argument("incident_id")
+    case_open.add_argument("--severity", choices=("critical", "high", "medium", "low"), required=True)
+    case_open.add_argument("--alert-code", required=True)
+    case_open.add_argument("--actor", required=True)
+    case_open.add_argument("--owner")
+    case_transition = case_commands.add_parser("transition", help="advance a case through its response lifecycle")
+    case_transition.add_argument("incident_id")
+    case_transition.add_argument("--status", choices=("triaged", "contained", "resolved", "closed"), required=True)
+    case_transition.add_argument("--actor", required=True)
+    case_transition.add_argument("--expected-revision", type=int, required=True)
+    case_transition.add_argument("--owner")
+
     session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
     session_commands.add_argument("--store", type=Path, default=Path(".a-eval/sessions.json"),
                                   help="session store path")
@@ -179,7 +198,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit", "alerts", "incidents"}
+    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit", "alerts", "incidents", "incident-cases"}
     if raw_args and raw_args[0] not in commands | {"-h", "--help"}:
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -236,6 +255,25 @@ def main(argv: Sequence[str] | None = None) -> int:
         except (OSError, TypeError, ValueError) as exc:
             parser.error(f"cannot generate incident response report: {exc}")
         _json_print(report)
+        return 0
+
+    if args.command == "incident-cases":
+        try:
+            if args.case_command == "list":
+                _json_print(list_incident_cases(str(args.store)))
+            elif args.case_command == "open":
+                _json_print(open_incident_case(
+                    str(args.store), args.incident_id, severity=args.severity,
+                    alert_code=args.alert_code, actor=args.actor, owner=args.owner,
+                ))
+            elif args.case_command == "transition":
+                _json_print(transition_incident_case(
+                    str(args.store), args.incident_id, status=args.status,
+                    actor=args.actor, expected_revision=args.expected_revision,
+                    owner=args.owner,
+                ))
+        except (KeyError, RuntimeError, TypeError, ValueError, OSError) as exc:
+            parser.error(f"cannot manage incident case: {exc}")
         return 0
 
     if args.command == "dashboard-keys":
