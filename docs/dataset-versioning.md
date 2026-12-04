@@ -38,3 +38,45 @@ version, fingerprint, and case count. This is additive; report `schema_version` 
 
 Legacy array datasets have no declared identity or version. Their content fingerprint
 is still available, but no historical version or dataset ID is fabricated.
+
+## Immutable local dataset registry
+
+A local registry stores each declared dataset version once, keyed by
+`dataset_id/version`. Registration is immutable: an existing version cannot be
+replaced, even if the new content differs. Each registry record stores the
+canonical dataset payload, registration timestamp, and SHA-256 fingerprint.
+Loading a version recalculates the fingerprint and rejects tampered content.
+
+Python API:
+
+```python
+from a_ai_evaluation import (
+    register_dataset,
+    load_registered_dataset,
+    list_registered_datasets,
+    diff_registered_datasets,
+)
+from a_ai_evaluation.dataset import load_dataset
+
+snapshot = load_dataset("datasets/support-v2.json")
+register_dataset(snapshot, ".a-eval/datasets")
+restored = load_registered_dataset("support-quality", "2.0", ".a-eval/datasets")
+versions = list_registered_datasets(".a-eval/datasets")
+changes = diff_registered_datasets(
+    "support-quality", "1.0", "2.0", ".a-eval/datasets"
+)
+```
+
+CLI:
+
+```bash
+a-eval datasets --store .a-eval/datasets register datasets/support-v2.json
+a-eval datasets --store .a-eval/datasets list
+a-eval datasets --store .a-eval/datasets show support-quality 2.0
+a-eval datasets --store .a-eval/datasets diff support-quality 1.0 2.0
+```
+
+The registry accepts versioned dataset files only; legacy arrays remain valid
+for direct evaluation but have no fabricated identity or version. Dataset and
+version labels are restricted to safe path characters. The registry is local
+filesystem storage, not a distributed database or remote synchronization service.
