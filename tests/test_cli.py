@@ -72,3 +72,47 @@ def test_experiments_compare_and_rank_commands(tmp_path, capsys):
 def test_experiments_list_handles_empty_store(tmp_path, capsys):
     assert main(["experiments", "--store", str(tmp_path), "list"]) == 0
     assert capsys.readouterr().out.strip() == "No experiments found."
+
+
+
+def test_experiments_save_command_reads_report_and_metadata(tmp_path, capsys):
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(_report("model-save", 12.0)), encoding="utf-8")
+    store = tmp_path / "store"
+
+    assert main([
+        "experiments", "--store", str(store), "save", str(report_path),
+        "--id", "saved-run", "--metadata", '{"git_revision":"abc123"}',
+    ]) == 0
+    assert "Saved experiment: saved-run" in capsys.readouterr().out
+
+    from a_ai_evaluation.experiments import load_experiment
+
+    record = load_experiment("saved-run", store)
+    assert record["report"]["results"][0]["model"] == "model-save"
+    assert record["metadata"] == {"git_revision": "abc123"}
+
+
+def test_experiments_save_command_generates_id_when_omitted(tmp_path, capsys):
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(_report("model-auto", 9.0)), encoding="utf-8")
+
+    assert main(["experiments", "--store", str(tmp_path / "store"), "save", str(report_path)]) == 0
+    output = capsys.readouterr().out
+    assert output.startswith("Saved experiment: ")
+    experiment_id = output.splitlines()[0].split(": ", 1)[1]
+    assert len(experiment_id) == 32
+
+
+def test_experiments_save_command_rejects_non_object_metadata(tmp_path):
+    import pytest
+
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(_report("model-save", 12.0)), encoding="utf-8")
+
+    with pytest.raises(SystemExit) as error:
+        main([
+            "experiments", "--store", str(tmp_path / "store"), "save",
+            str(report_path), "--metadata", '["not", "an", "object"]',
+        ])
+    assert error.value.code == 2
