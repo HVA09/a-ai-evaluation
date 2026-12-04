@@ -5,10 +5,12 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from getpass import getpass
 from collections.abc import Sequence
 from pathlib import Path
 
 from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key
+from .sessions import create_session, list_sessions, revoke_session
 from .dataset import load_dataset
 from .dataset_registry import (
     diff_registered_datasets,
@@ -109,6 +111,16 @@ def build_parser() -> argparse.ArgumentParser:
     key_revoke = key_subcommands.add_parser("revoke", help="revoke one key ID")
     key_revoke.add_argument("key_id")
 
+    session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
+    session_commands.add_argument("--store", type=Path, default=Path(".a-eval/sessions.json"), help="session store path")
+    session_commands.add_argument("--keys-store", type=Path, default=Path(".a-eval/api-keys.json"), help="API key store path")
+    session_subcommands = session_commands.add_subparsers(dest="session_command", required=True)
+    session_create = session_subcommands.add_parser("create", help="create a session from an API key")
+    session_create.add_argument("--ttl", type=int, default=28800, help="lifetime in seconds (60 to 2592000)")
+    session_subcommands.add_parser("list", help="list session metadata")
+    session_revoke = session_subcommands.add_parser("revoke", help="revoke a session ID")
+    session_revoke.add_argument("session_id")
+
     validate = commands.add_parser("validate", help="validate a JSON dataset")
     validate.add_argument("dataset", type=Path, help="JSON dataset to validate")
 
@@ -157,7 +169,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    if raw_args and raw_args[0] not in {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "-h", "--help"}:
+    if raw_args and raw_args[0] not in {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "-h", "--help"}:
         # Backward compatibility: a-eval path/to/dataset.json
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -182,6 +194,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _json_print(revoke_api_key(args.store, args.key_id))
         except (TypeError, ValueError, KeyError, RuntimeError, OSError, FileExistsError) as exc:
             parser.error(f"cannot manage dashboard API keys: {exc}")
+        return 0
+
+    if args.command == "dashboard-sessions":
+        try:
+            if args.session_command == "create":
+                api_key = getpass("API key (input hidden): ")
+                _json_print(create_session(args.store, args.keys_store, api_key, ttl_seconds=args.ttl))
+            elif args.session_command == "list":
+                _json_print(list_sessions(args.store) if args.store.exists() else [])
+            elif args.session_command == "revoke":
+                _json_print(revoke_session(args.store, args.session_id))
+        except (TypeError, ValueError, KeyError, RuntimeError, OSError) as exc:
+            parser.error(f"cannot manage dashboard sessions: {exc}")
         return 0
 
     if args.command == "dashboard":
