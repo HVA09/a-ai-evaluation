@@ -170,3 +170,43 @@ def test_experiments_save_reports_duplicate_id_without_traceback(tmp_path, capsy
         ])
     assert error.value.code == 2
     assert "already exists" in capsys.readouterr().err
+
+
+
+def test_experiments_export_and_import_cli(tmp_path, capsys):
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(_report("model-cli", 15.0)), encoding="utf-8")
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+
+    assert main([
+        "experiments", "--store", str(source), "save", str(report_path), "--id", "cli-run"
+    ]) == 0
+    bundle = tmp_path / "portable.json"
+    assert main([
+        "experiments", "--store", str(source), "export", "cli-run", "--output", str(bundle)
+    ]) == 0
+    assert "Exported 1 experiment" in capsys.readouterr().out
+
+    assert main([
+        "experiments", "--store", str(target), "import", str(bundle)
+    ]) == 0
+    assert load_experiment("cli-run", target)["report"] == _report("model-cli", 15.0)
+    assert "Imported 1 experiment" in capsys.readouterr().out
+
+
+def test_experiments_import_cli_reports_existing_id(tmp_path, capsys):
+    import pytest
+    from a_ai_evaluation.experiments import export_experiments
+
+    source = tmp_path / "source"
+    target = tmp_path / "target"
+    save_experiment(_report("model-cli", 15.0), source, experiment_id="same-id")
+    bundle = tmp_path / "portable.json"
+    export_experiments(["same-id"], source, bundle)
+    save_experiment(_report("different", 12.0), target, experiment_id="same-id")
+
+    with pytest.raises(SystemExit) as error:
+        main(["experiments", "--store", str(target), "import", str(bundle)])
+    assert error.value.code == 2
+    assert "already exists during import" in capsys.readouterr().err
