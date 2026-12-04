@@ -14,7 +14,7 @@ from a_ai_evaluation import (
     register_dataset,
     run_registered_benchmark,
 )
-from a_ai_evaluation.http_api import make_dashboard_handler
+from a_ai_evaluation.http_api import make_dashboard_handler, serve_dashboard
 
 
 class FakeAdapter:
@@ -150,3 +150,13 @@ def test_http_api_supports_empty_workspace(tmp_path):
         assert status == 200
         assert overview["experiment_count"] == 0
         assert overview["latest_experiment"] is None
+
+
+def test_dashboard_server_refuses_non_loopback_binding(tmp_path):
+    with pytest.raises(ValueError, match="loopback"):
+        serve_dashboard(
+            tmp_path / "datasets",
+            tmp_path / "experiments",
+            host="0.0.0.0",
+            port=8765,
+        )
