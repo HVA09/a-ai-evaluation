@@ -70,3 +70,19 @@ def test_api_key_http_enforces_route_scopes(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+def test_dashboard_key_cli_create_list_and_revoke(tmp_path, capsys):
+    from a_ai_evaluation.cli import main
+
+    store = tmp_path / "keys.json"
+    assert main(["dashboard-keys", "--store", str(store), "create",
+                 "--name", "cli-app", "--scopes", "overview:read"]) == 0
+    created = json.loads(capsys.readouterr().out)
+    assert created["secret"].startswith("aeval_")
+    assert main(["dashboard-keys", "--store", str(store), "list"]) == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed[0]["key_id"] == created["key_id"]
+    assert "secret" not in listed[0]
+    assert main(["dashboard-keys", "--store", str(store), "revoke", created["key_id"]]) == 0
+    revoked = json.loads(capsys.readouterr().out)
+    assert revoked["revoked"] is True
