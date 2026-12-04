@@ -23,7 +23,7 @@ def _case_payload(case: EvaluationCase) -> dict[str, Any]:
 
 def _canonical_json(value: Any) -> str:
     try:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False, allow_nan=False)
     except (TypeError, ValueError) as exc:
         raise TypeError("dataset content must contain JSON-serializable values") from exc
 
