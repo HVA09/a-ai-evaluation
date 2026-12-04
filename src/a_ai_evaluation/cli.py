@@ -14,6 +14,7 @@ from .experiments import (
     list_experiments,
     load_experiment,
     rank_experiments,
+    save_experiment,
 )
 
 
@@ -60,6 +61,14 @@ def build_parser() -> argparse.ArgumentParser:
     rank.add_argument("--speed-weight", type=float, default=0.3)
     rank.add_argument("--cost-weight", type=float, default=0.2)
 
+    save = experiment_commands.add_parser("save", help="save a report JSON file as an experiment")
+    save.add_argument("report", type=Path, help="evaluation report JSON file")
+    save.add_argument("--id", dest="experiment_id", help="optional unique experiment ID")
+    save.add_argument(
+        "--metadata",
+        help='optional metadata as a JSON object, e.g. \'{"git_revision":"abc123"}\'',
+    )
+
     return parser
 
 
@@ -84,6 +93,31 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "validate":
         count = validate_dataset(args.dataset)
         print(f"Valid dataset: {count} case(s)")
+        return 0
+
+    if args.experiment_command == "save":
+        try:
+            report = json.loads(args.report.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            parser.error(f"invalid report JSON: {exc}")
+        except OSError as exc:
+            parser.error(f"cannot read report file: {exc}")
+        metadata = {}
+        if args.metadata is not None:
+            try:
+                metadata = json.loads(args.metadata)
+            except json.JSONDecodeError as exc:
+                parser.error(f"invalid metadata JSON: {exc}")
+            if not isinstance(metadata, dict):
+                parser.error("--metadata must be a JSON object")
+        record = save_experiment(
+            report,
+            args.store,
+            experiment_id=args.experiment_id,
+            metadata=metadata,
+        )
+        print(f"Saved experiment: {record['experiment_id']}")
+        print(f"Store: {args.store}")
         return 0
 
     if args.experiment_command == "list":
