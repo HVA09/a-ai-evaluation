@@ -1,0 +1,63 @@
+# Security Audit Trail
+
+The dashboard security audit is an append-only local JSON Lines file with a
+SHA-256 hash chain. It records security-relevant lifecycle events and dashboard
+API requests without storing bearer credentials, request bodies, query strings,
+or response bodies.
+
+## Configure the audit destination
+
+The default path is .a-eval/security-audit.jsonl. Override it for both the
+dashboard server and CLI with:
+
+    export A_EVAL_AUDIT_LOG_FILE="$HOME/.local/state/a-eval/security-audit.jsonl"
+
+The file is created with owner-only permissions (0600 on POSIX). Store it
+outside source control, restrict its parent directory, and include it in a
+protected backup policy. The audit file can contain client IP addresses,
+key/session identifiers, role changes, route names, timestamps, and response
+statuses; treat it as operationally sensitive metadata.
+
+## Events recorded
+
+- api_key.created: key ID, label, role, and granted scopes (never the secret)
+- api_key.revoked: key ID and role
+- api_key.role_changed: key ID and old/new role
+- session.created: session ID, parent key ID, and expiry
+- session.revoked: session ID and parent key ID
+- http.request: HTTP method, path without query parameters, status, and client IP
+
+Authentication failures and rate-limited requests are represented by their
+HTTP status in the request event. Authorization headers, bearer tokens,
+query parameters, request/response bodies, and secret digests are excluded.
+
+## Verify and inspect
+
+    a-eval audit verify
+    a-eval audit list --limit 100
+
+The verifier checks sequence numbers, previous hashes, event hashes, strict
+JSON structure, and complete newline-terminated records. It rejects modified,
+reordered, removed interior, duplicated-key, and incomplete records. The CLI
+never displays unverified events.
+
+## Integrity and operational limits
+
+Each event hashes its canonical JSON content and the previous event hash.
+This detects edits, reordering, and interior deletion when the log is verified.
+It is tamper-evident, not cryptographically immutable: an attacker who can
+rewrite the entire file can recompute the chain. It is not digitally signed
+and does not replace a remote append-only collector, protected backups, or
+filesystem access controls.
+
+The current implementation serializes appends within one Python process and
+fsyncs each event. For a single local dashboard process, this prevents
+interleaved thread writes. Do not share one audit file across multiple
+independent processes or hosts. Export verified events to a separately
+controlled retention system for multi-process or production deployments.
+
+When the HTTP server is configured with an audit destination, it fails closed
+with HTTP 503 if the audit file cannot be verified or written. This prevents
+serving dashboard API data while the configured security trail is unavailable.
+The legacy Python handler factory remains configurable; applications that
+construct handlers directly can pass audit_file explicitly.
