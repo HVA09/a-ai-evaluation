@@ -175,8 +175,14 @@ def compare_experiments(
             raise ValueError("each experiment must contain results for exactly one model")
         latencies = []
         for item in results:
-            if not isinstance(item, dict) or not isinstance(item.get("latency_ms"), (int, float)):
-                raise ValueError("experiment results must include numeric latency_ms values")
+            if (
+                not isinstance(item, dict)
+                or isinstance(item.get("latency_ms"), bool)
+                or not isinstance(item.get("latency_ms"), (int, float))
+            ):
+                raise TypeError("experiment results must include numeric latency_ms values")
+            if item["latency_ms"] < 0:
+                raise ValueError("latency_ms values must be non-negative")
             latencies.append(item["latency_ms"])
         ordered = sorted(latencies)
         p50_rank = max(1, (50 * len(ordered) + 99) // 100)
