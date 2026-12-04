@@ -31,6 +31,7 @@ from .experiments import (
 from .rbac import ROLES
 from .security_monitor import evaluate_security_alerts
 from .sessions import create_session, list_sessions, revoke_session
+from .security_alerts import evaluate_security_alerts
 
 
 def validate_dataset(path: Path) -> int:
