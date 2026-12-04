@@ -205,6 +205,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 window_seconds=args.window_seconds,
                 failed_auth_threshold=args.failed_auth_threshold,
                 forbidden_threshold=args.forbidden_threshold,
+                rate_limit_threshold=args.rate_limit_threshold,
             ))
         except (RuntimeError, OSError, TypeError, ValueError) as exc:
             parser.error(f"cannot evaluate security alerts: {exc}")
