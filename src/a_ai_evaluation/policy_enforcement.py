@@ -12,7 +12,7 @@ class SecurityPolicyError(ValueError):
     def __init__(self, violations: list[dict[str, str]]) -> None:
         self.violations = violations
         super().__init__("security policy rejected configuration: " + ", ".join(
-            item["code"] for item in violations
+            item["control"] for item in violations
         ))
 
 
