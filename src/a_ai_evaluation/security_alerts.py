@@ -11,8 +11,10 @@ from .audit import read_audit_events
 
 
 def _positive_integer(value: int, name: str) -> int:
-    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
-        raise TypeError(f"{name} must be an integer") if not isinstance(value, int) or isinstance(value, bool) else ValueError(f"{name} must be a positive integer")
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise TypeError(f"{name} must be an integer")
+    if value < 1:
+        raise ValueError(f"{name} must be a positive integer")
     return value
 
 
