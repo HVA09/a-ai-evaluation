@@ -1,6 +1,12 @@
 import pytest
 
-from a_ai_evaluation.dataset import DatasetSnapshot, compare_datasets, dataset_fingerprint, dataset_from_payload, load_dataset
+from a_ai_evaluation.dataset import (
+    DatasetSnapshot,
+    compare_datasets,
+    dataset_fingerprint,
+    dataset_from_payload,
+    load_dataset,
+)
 from a_ai_evaluation.models import EvaluationCase, EvaluationResult
 from a_ai_evaluation.reporting import build_report
 
@@ -19,7 +25,12 @@ def test_fingerprint_is_stable_and_sensitive_to_content_but_not_mapping_order():
 
 def test_legacy_array_and_versioned_envelope_are_supported():
     legacy = dataset_from_payload([{"case_id": "a", "prompt": "hello"}])
-    versioned = dataset_from_payload({"schema_version": "1.0", "dataset_id": "support", "version": "2.1", "cases": [{"case_id": "a", "prompt": "hello"}]})
+    versioned = dataset_from_payload({
+        "schema_version": "1.0",
+        "dataset_id": "support",
+        "version": "2.1",
+        "cases": [{"case_id": "a", "prompt": "hello"}],
+    })
     assert legacy.dataset_id is None
     assert versioned.metadata()["dataset_id"] == "support"
     assert versioned.metadata()["version"] == "2.1"
@@ -34,8 +45,16 @@ def test_dataset_rejects_duplicate_ids_and_partial_version_identity():
 
 
 def test_dataset_diff_reports_added_removed_changed_and_unchanged():
-    before = DatasetSnapshot((_case("keep", "same"), _case("edit", "old"), _case("remove", "gone")), "suite", "1")
-    after = DatasetSnapshot((_case("keep", "same"), _case("edit", "new"), _case("add", "new")), "suite", "2")
+    before = DatasetSnapshot(
+        (_case("keep", "same"), _case("edit", "old"), _case("remove", "gone")),
+        "suite",
+        "1",
+    )
+    after = DatasetSnapshot(
+        (_case("keep", "same"), _case("edit", "new"), _case("add", "new")),
+        "suite",
+        "2",
+    )
     diff = compare_datasets(before, after)
     assert diff["added"] == ["add"]
     assert diff["removed"] == ["remove"]
@@ -46,7 +65,11 @@ def test_dataset_diff_reports_added_removed_changed_and_unchanged():
 
 def test_versioned_dataset_can_be_loaded_from_disk(tmp_path):
     path = tmp_path / "dataset.json"
-    path.write_text('{"schema_version":"1.0","dataset_id":"qa","version":"1","cases":[{"case_id":"a","prompt":"hello"}]}', encoding="utf-8")
+    path.write_text(
+        '{"schema_version":"1.0","dataset_id":"qa","version":"1",'
+        '"cases":[{"case_id":"a","prompt":"hello"}]}',
+        encoding="utf-8",
+    )
     assert load_dataset(path).metadata()["case_count"] == 1
 
 
