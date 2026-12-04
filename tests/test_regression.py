@@ -58,3 +58,50 @@ def test_zero_baseline_latency_is_handled_without_division_error():
     assert report["summary"]["latency_increase_ratio"] is None
     json.dumps(report, allow_nan=False)
     assert "mean_latency_increase" in report["aggregate_regressions"]
+
+
+def test_dataset_provenance_requires_matching_snapshots_and_content():
+    from a_ai_evaluation.dataset import DatasetSnapshot
+    from a_ai_evaluation.models import EvaluationCase
+
+    baseline_dataset = DatasetSnapshot((EvaluationCase("a", "same"),), "suite", "1")
+    same_content_new_version = DatasetSnapshot((EvaluationCase("a", "same"),), "suite", "2")
+    changed_dataset = DatasetSnapshot((EvaluationCase("a", "changed"),), "suite", "3")
+
+    report = detect_regressions(
+        [_result("a")],
+        [_result("a", score=0.9)],
+        baseline_dataset=baseline_dataset,
+        candidate_dataset=same_content_new_version,
+    )
+    assert report["dataset"]["baseline"]["version"] == "1"
+    assert report["dataset"]["candidate"]["version"] == "2"
+
+    with pytest.raises(ValueError, match="provided together"):
+        detect_regressions(
+            [_result("a")], [_result("a")], baseline_dataset=baseline_dataset
+        )
+    with pytest.raises(ValueError, match="identical fingerprints"):
+        detect_regressions(
+            [_result("a")],
+            [_result("a")],
+            baseline_dataset=baseline_dataset,
+            candidate_dataset=changed_dataset,
+        )
+
+
+def test_regression_detector_rejects_duplicate_ids_and_dataset_order_mismatch():
+    from a_ai_evaluation.dataset import DatasetSnapshot
+    from a_ai_evaluation.models import EvaluationCase
+
+    with pytest.raises(ValueError, match="unique"):
+        detect_regressions(
+            [_result("a"), _result("a")], [_result("a"), _result("a")]
+        )
+
+    dataset = DatasetSnapshot((EvaluationCase("b", "prompt"),), "suite", "1")
+    with pytest.raises(ValueError, match="match the supplied dataset"):
+        detect_regressions(
+            [_result("a")], [_result("a")],
+            baseline_dataset=dataset, candidate_dataset=dataset,
+        )
