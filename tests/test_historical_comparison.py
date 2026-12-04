@@ -123,8 +123,6 @@ def test_historical_comparison_rejects_duplicate_case_ids(tmp_path):
 
 
 def test_historical_comparison_rejects_non_finite_latency(tmp_path):
-    import math
-
     save_experiment(_report(), tmp_path, experiment_id="run-infinite")
     record_path = tmp_path / "run-infinite.json"
     record = record_path.read_text(encoding="utf-8").replace('"latency_ms": 10.0', '"latency_ms": Infinity')
