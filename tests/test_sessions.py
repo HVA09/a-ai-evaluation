@@ -105,3 +105,25 @@ def test_session_cli_lifecycle(tmp_path, monkeypatch, capsys):
     assert cli.main(["dashboard-sessions", "--store", str(sessions), "revoke", created["session_id"]]) == 0
     revoked = json.loads(capsys.readouterr().out)
     assert revoked["revoked"] is True
+
+
+def test_tampered_session_cannot_escalate_parent_scopes(tmp_path):
+    keys = tmp_path / "keys.json"
+    sessions = tmp_path / "sessions.json"
+    key = create_api_key(keys, "limited-app", ["overview:read"])
+    session = create_session(sessions, keys, key["secret"])
+    stored = json.loads(sessions.read_text())
+    stored["sessions"][0]["scopes"].append("datasets:read")
+    sessions.write_text(json.dumps(stored))
+    assert authenticate_session(sessions, keys, session["secret"]) is None
+
+
+def test_session_store_rejects_non_finite_timestamps(tmp_path):
+    sessions = tmp_path / "sessions.json"
+    sessions.write_text(
+        '{"schema_version":"1.0","sessions":[{"session_id":"x","key_id":"k",'
+        '"token_sha256":"' + ("a" * 64) + '","scopes":["overview:read"],'
+        '"created_at":NaN,"expires_at":200,"revoked":false}]}'
+    )
+    with pytest.raises(RuntimeError):
+        list_sessions(sessions)
