@@ -8,7 +8,7 @@ from .dataset import (
     dataset_from_payload,
     load_dataset,
 )
-from .experiments import list_experiments, load_experiment, save_experiment
+from .experiments import compare_experiments, list_experiments, load_experiment, save_experiment
 from .models import EvaluationCase, EvaluationResult, ModelResponse
 from .regression import detect_regressions
 from .reporting import build_comparison_report, write_comparison_report
@@ -22,6 +22,7 @@ __all__ = [
     "ModelResponse",
     "build_comparison_report",
     "compare_datasets",
+    "compare_experiments",
     "dataset_fingerprint",
     "dataset_from_payload",
     "detect_regressions",
