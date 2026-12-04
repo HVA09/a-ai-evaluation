@@ -1,0 +1,125 @@
+from datetime import UTC, datetime
+
+import pytest
+
+from a_ai_evaluation.audit import append_audit_event, verify_audit_log
+from a_ai_evaluation.incident_lifecycle import (
+    list_incident_cases,
+    open_incident_case,
+    transition_incident_case,
+)
+
+
+def _open(path):
+    return open_incident_case(
+        str(path), "CASE-001", severity="high",
+        alert_code="repeated_authentication_failures", actor="operator",
+        owner="security-team",
+    )
+
+
+def test_incident_lifecycle_records_and_replays_all_transitions(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    opened = _open(audit)
+    assert (opened["status"], opened["revision"], opened["owner"]) == (
+        "open", 1, "security-team"
+    )
+    triaged = transition_incident_case(
+        str(audit), "CASE-001", status="triaged", actor="analyst",
+        expected_revision=1,
+    )
+    contained = transition_incident_case(
+        str(audit), "CASE-001", status="contained", actor="responder",
+        expected_revision=2, owner="incident-lead",
+    )
+    resolved = transition_incident_case(
+        str(audit), "CASE-001", status="resolved", actor="responder",
+        expected_revision=3,
+    )
+    closed = transition_incident_case(
+        str(audit), "CASE-001", status="closed", actor="reviewer",
+        expected_revision=4,
+    )
+    assert [triaged["status"], contained["status"], resolved["status"], closed["status"]] == [
+        "triaged", "contained", "resolved", "closed"
+    ]
+    assert closed["revision"] == 5
+    assert closed["owner"] == "incident-lead"
+    assert list_incident_cases(str(audit)) == [closed]
+    assert verify_audit_log(audit)["event_count"] == 5
+
+
+def test_incident_lifecycle_rejects_invalid_transitions_and_stale_revision(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    _open(audit)
+    with pytest.raises(ValueError, match="not allowed"):
+        transition_incident_case(
+            str(audit), "CASE-001", status="closed", actor="operator",
+            expected_revision=1,
+        )
+    with pytest.raises(ValueError, match="stale incident revision"):
+        transition_incident_case(
+            str(audit), "CASE-001", status="triaged", actor="operator",
+            expected_revision=9,
+        )
+    assert list_incident_cases(str(audit))[0]["revision"] == 1
+
+
+def test_incident_lifecycle_rejects_duplicate_and_unknown_cases(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    _open(audit)
+    with pytest.raises(ValueError, match="already exists"):
+        _open(audit)
+    with pytest.raises(KeyError, match="unknown incident_id"):
+        transition_incident_case(
+            str(audit), "CASE-999", status="triaged", actor="operator",
+            expected_revision=1,
+        )
+
+
+@pytest.mark.parametrize("kwargs", [
+    {"incident_id": "../secret"},
+    {"incident_id": "x"},
+])
+def test_incident_lifecycle_validates_case_identifiers(tmp_path, kwargs):
+    with pytest.raises(ValueError, match="incident_id"):
+        open_incident_case(
+            str(tmp_path / "audit.jsonl"), kwargs["incident_id"],
+            severity="low", alert_code="session_revoked", actor="operator",
+        )
+
+
+def test_incident_lifecycle_validates_severity_and_actor(tmp_path):
+    audit = str(tmp_path / "audit.jsonl")
+    with pytest.raises(ValueError, match="severity"):
+        open_incident_case(
+            audit, "CASE-002", severity="urgent",
+            alert_code="session_revoked", actor="operator",
+        )
+    with pytest.raises(ValueError, match="actor"):
+        open_incident_case(
+            audit, "CASE-002", severity="low",
+            alert_code="session_revoked", actor=" ",
+        )
+
+
+def test_lifecycle_refuses_to_read_or_extend_tampered_audit(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    _open(audit)
+    audit.write_text(audit.read_text(encoding="utf-8") + "{tampered}\n", encoding="utf-8")
+    with pytest.raises(RuntimeError, match="security audit log"):
+        list_incident_cases(str(audit))
+    with pytest.raises(RuntimeError, match="security audit log"):
+        transition_incident_case(
+            str(audit), "CASE-001", status="triaged", actor="operator",
+            expected_revision=1,
+        )
+
+
+def test_lifecycle_events_do_not_accept_or_store_free_form_secrets(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    _open(audit)
+    serialized = audit.read_text(encoding="utf-8")
+    assert "security-team" in serialized
+    assert "token" not in serialized.lower()
+    assert "request_body" not in serialized
