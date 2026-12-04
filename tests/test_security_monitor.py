@@ -101,3 +101,29 @@ def test_alerts_refuse_to_read_tampered_audit_log(tmp_path):
     audit.write_text(json.dumps(record) + "\n")
     with pytest.raises(RuntimeError, match="integrity"):
         evaluate_security_alerts(str(audit))
+
+
+def test_alerts_cli_emits_json_and_uses_configured_threshold(tmp_path, capsys):
+    from a_ai_evaluation.cli import main
+
+    audit = tmp_path / "cli-audit.jsonl"
+    for _ in range(2):
+        append_audit_event(audit, "http.request", actor="client:198.51.100.8",
+                           details={"status": 401})
+    assert main([
+        "alerts", "--store", str(audit), "--failed-auth-threshold", "2",
+    ]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["alert_count"] == 1
+    assert result["alerts"][0]["alert_type"] == "repeated_authentication_failures"
+
+
+def test_alerts_cli_fails_closed_for_corrupt_audit(tmp_path):
+    from a_ai_evaluation.cli import main
+
+    audit = tmp_path / "corrupt-audit.jsonl"
+    append_audit_event(audit, "http.request", details={"status": 401})
+    audit.write_text(audit.read_text().replace('"status":401', '"status":403'))
+    with pytest.raises(SystemExit) as error:
+        main(["alerts", "--store", str(audit)])
+    assert error.value.code == 2
