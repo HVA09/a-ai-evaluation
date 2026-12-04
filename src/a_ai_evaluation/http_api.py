@@ -5,7 +5,10 @@ from __future__ import annotations
 import hmac
 import ipaddress
 import json
+import logging
 import os
+import threading
+import time
 from collections.abc import Mapping
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,6 +28,50 @@ from .dashboard import (
 TOKEN_ENV = "A_EVAL_API_TOKEN"
 TOKEN_FILE_ENV = "A_EVAL_API_TOKEN_FILE"
 MIN_TOKEN_LENGTH = 32
+
+DEFAULT_RATE_LIMIT = 60
+DEFAULT_RATE_WINDOW_SECONDS = 60.0
+MAX_RATE_LIMIT_CLIENTS = 1024
+_AUDIT_LOGGER = logging.getLogger("a_ai_evaluation.dashboard.audit")
+
+
+class InMemoryRateLimiter:
+    """Thread-safe fixed-window limiter with bounded client state."""
+
+    def __init__(self, limit=DEFAULT_RATE_LIMIT, window_seconds=DEFAULT_RATE_WINDOW_SECONDS, *, max_clients=MAX_RATE_LIMIT_CLIENTS, clock=time.monotonic):
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValueError("rate limit must be a positive integer")
+        if not isinstance(window_seconds, (int, float)) or isinstance(window_seconds, bool) or window_seconds <= 0:
+            raise ValueError("rate window must be positive")
+        if not isinstance(max_clients, int) or isinstance(max_clients, bool) or max_clients < 1:
+            raise ValueError("max_clients must be a positive integer")
+        self.limit = limit
+        self.window_seconds = float(window_seconds)
+        self.max_clients = max_clients
+        self._clock = clock
+        self._buckets = {}
+        self._lock = threading.Lock()
+
+    def allow(self, client):
+        """Return whether a request is allowed and seconds until reset."""
+        now = self._clock()
+        with self._lock:
+            bucket = self._buckets.get(client)
+            if bucket is None or now - bucket[0] >= self.window_seconds:
+                expired = [key for key, (started, _) in self._buckets.items() if now - started >= self.window_seconds]
+                for key in expired:
+                    del self._buckets[key]
+                if client not in self._buckets and len(self._buckets) >= self.max_clients:
+                    return False, max(1, int(self.window_seconds))
+                self._buckets[client] = (now, 1)
+                return True, 0
+            started, count = bucket
+            if count >= self.limit:
+                return False, max(1, int(self.window_seconds - (now - started)))
+            self._buckets[client] = (started, count + 1)
+            return True, 0
+
+
 
 
 def load_api_token(environ: Mapping[str, str] | None = None) -> str:
@@ -57,6 +104,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     registry_dir: str | Path = ".a-eval/datasets"
     experiment_store: str | Path = ".a-eval/experiments"
     api_token: str
+    rate_limiter: InMemoryRateLimiter
     server_version = "a-ai-evaluation-dashboard/1.0"
 
     def _send_json(self, status: HTTPStatus, payload: Any) -> None:
@@ -67,8 +115,16 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
+        if status == HTTPStatus.TOO_MANY_REQUESTS:
+            self.send_header("Retry-After", str(self.retry_after))
         self.end_headers()
         self.wfile.write(body)
+        if urlsplit(self.path).path.startswith("/api/v1/"):
+            client = self.client_address[0] if self.client_address else "unknown"
+            _AUDIT_LOGGER.info(
+                "dashboard_api_request method=%s route=%s status=%d client=%s",
+                self.command, urlsplit(self.path).path, int(status), client,
+            )
 
     def _authorized(self) -> bool:
         header = self.headers.get("Authorization", "")
@@ -98,12 +154,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
-        if (
-            parsed.path != "/healthz"
-            and parsed.path.startswith("/api/v1/")
-            and not self._require_authorization()
-        ):
-            return
+        if parsed.path.startswith("/api/v1/"):
+            client = self.client_address[0] if self.client_address else "unknown"
+            allowed, retry_after = self.rate_limiter.allow(client)
+            if not allowed:
+                self.retry_after = retry_after
+                self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {
+                    "error": "rate_limited", "message": "request rate limit exceeded"
+                })
+                return
+            if not self._require_authorization():
+                return
         query = parse_qs(parsed.query, keep_blank_values=True)
         try:
             if parsed.path == "/healthz":
@@ -166,8 +227,17 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         parsed = urlsplit(self.path)
-        if parsed.path.startswith("/api/v1/") and not self._require_authorization():
-            return
+        if parsed.path.startswith("/api/v1/"):
+            client = self.client_address[0] if self.client_address else "unknown"
+            allowed, retry_after = self.rate_limiter.allow(client)
+            if not allowed:
+                self.retry_after = retry_after
+                self._send_json(HTTPStatus.TOO_MANY_REQUESTS, {
+                    "error": "rate_limited", "message": "request rate limit exceeded"
+                })
+                return
+            if not self._require_authorization():
+                return
         self._send_json(
             HTTPStatus.METHOD_NOT_ALLOWED,
             {"error": "method_not_allowed", "message": "dashboard API is read-only"},
@@ -183,6 +253,8 @@ def make_dashboard_handler(
     experiment_store: str | Path = ".a-eval/experiments",
     *,
     api_token: str,
+    rate_limit: int = DEFAULT_RATE_LIMIT,
+    rate_window_seconds: float = DEFAULT_RATE_WINDOW_SECONDS,
 ) -> type[DashboardRequestHandler]:
     """Create a handler bound to explicit local storage directories and a token."""
     if not isinstance(api_token, str) or len(api_token) < MIN_TOKEN_LENGTH:
@@ -194,6 +266,9 @@ def make_dashboard_handler(
             "registry_dir": Path(registry_dir),
             "experiment_store": Path(experiment_store),
             "api_token": api_token,
+            "rate_limiter": InMemoryRateLimiter(
+                limit=rate_limit, window_seconds=rate_window_seconds
+            ),
         },
     )
 
