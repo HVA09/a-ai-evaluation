@@ -10,6 +10,7 @@ from .dataset import (
 )
 from .models import EvaluationCase, EvaluationResult, ModelResponse
 from .reporting import build_comparison_report, write_comparison_report
+from .regression import detect_regressions
 from .runner import EvaluationRunner
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "compare_datasets",
     "dataset_fingerprint",
     "dataset_from_payload",
+    "detect_regressions",
     "load_dataset",
     "run_benchmark",
     "write_comparison_report",
