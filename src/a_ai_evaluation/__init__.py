@@ -33,6 +33,7 @@ from .experiments import (
 )
 from .incident_lifecycle import list_incident_cases, open_incident_case, transition_incident_case
 from .incidents import build_incident_report
+from .governance import evaluate_security_governance
 from .models import EvaluationCase, EvaluationResult, ModelResponse
 from .pipeline import run_registered_benchmark
 from .regression import detect_regressions
@@ -61,6 +62,7 @@ __all__ = [
     "detect_regressions",
     "diff_registered_datasets",
     "evaluate_security_alerts",
+    "evaluate_security_governance",
     "export_experiments",
     "import_experiments",
     "list_experiments",

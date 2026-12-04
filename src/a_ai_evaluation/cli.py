@@ -29,6 +29,7 @@ from .experiments import (
     save_experiment,
 )
 from .incident_lifecycle import list_incident_cases, open_incident_case, transition_incident_case
+from .governance import evaluate_security_governance
 from .incidents import build_incident_report
 from .rbac import ROLES
 from .security_alerts import evaluate_security_alerts
@@ -107,6 +108,12 @@ def build_parser() -> argparse.ArgumentParser:
     key_role = key_subcommands.add_parser("set-role", help="change a key's built-in role")
     key_role.add_argument("key_id")
     key_role.add_argument("role", choices=sorted(ROLES))
+
+    governance = commands.add_parser("governance", help="generate a read-only security governance readiness report")
+    governance.add_argument("--audit-store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")))
+    governance.add_argument("--keys-store", type=Path, default=Path(".a-eval/api-keys.json"))
+    governance.add_argument("--sessions-store", type=Path, default=Path(".a-eval/sessions.json"))
+    governance.add_argument("--review-after-days", type=int, default=90)
 
     audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")
     audit_commands.add_argument("--store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")),
@@ -198,7 +205,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit", "alerts", "incidents", "incident-cases"}
+    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit", "alerts", "incidents", "incident-cases", "governance"}
     if raw_args and raw_args[0] not in commands | {"-h", "--help"}:
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -214,6 +221,16 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = parser.parse_args(raw_args)
 
     audit_path = Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")).expanduser()
+
+    if args.command == "governance":
+        try:
+            _json_print(evaluate_security_governance(
+                args.audit_store, api_keys_path=args.keys_store,
+                sessions_path=args.sessions_store, review_after_days=args.review_after_days,
+            ))
+        except (RuntimeError, OSError, TypeError, ValueError) as exc:
+            parser.error(f"cannot generate security governance report: {exc}")
+        return 0
 
     if args.command == "audit":
         try:

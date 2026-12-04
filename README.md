@@ -35,7 +35,7 @@ pytest
 The local read-only dashboard backend, HTTP API, and role-based access control
 are documented in [Dashboard Backend](docs/dashboard-backend.md),
 [Dashboard HTTP API](docs/dashboard-http-api.md), and
-[Dashboard RBAC](docs/dashboard-rbac.md), [Security Audit Trail](docs/dashboard-audit.md), and [Security Monitoring](docs/security-monitoring.md), and [Security Incident Response](docs/security-incident-response.md). Start the loopback-only API with
+[Dashboard RBAC](docs/dashboard-rbac.md), [Security Audit Trail](docs/dashboard-audit.md), and [Security Monitoring](docs/security-monitoring.md), and [Security Incident Response](docs/security-incident-response.md), and [Security Governance](docs/security-governance.md). Start the loopback-only API with
 a-eval dashboard after registering datasets and saving experiments.
 
 ## Status
