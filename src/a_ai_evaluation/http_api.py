@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .api_keys import authenticate_api_key, list_api_keys\nfrom .audit import append_audit_event
+from .api_keys import authenticate_api_key, list_api_keys
+from .audit import append_audit_event
 from .dashboard import (
     dashboard_compare,
     dashboard_datasets,
@@ -31,7 +32,8 @@ from .sessions import authenticate_session
 TOKEN_ENV = "A_EVAL_API_TOKEN"
 TOKEN_FILE_ENV = "A_EVAL_API_TOKEN_FILE"
 API_KEYS_FILE_ENV = "A_EVAL_API_KEYS_FILE"
-SESSIONS_FILE_ENV = "A_EVAL_SESSIONS_FILE"\nAUDIT_FILE_ENV = "A_EVAL_AUDIT_LOG_FILE"
+SESSIONS_FILE_ENV = "A_EVAL_SESSIONS_FILE"
+AUDIT_FILE_ENV = "A_EVAL_AUDIT_LOG_FILE"
 MIN_TOKEN_LENGTH = 32
 
 
@@ -112,11 +114,24 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     api_token: str | None
     api_keys_file: str | Path | None
     sessions_file: str | Path | None
+    audit_file: str | Path | None
     api_scopes: frozenset[str]
     rate_limiter: InMemoryRateLimiter
     server_version = "a-ai-evaluation-dashboard/1.0"
 
     def _send_json(self, status: HTTPStatus, payload: Any) -> None:
+        route = urlsplit(self.path).path
+        if route.startswith("/api/v1/") and self.audit_file is not None:
+            client = self.client_address[0] if self.client_address else "unknown"
+            try:
+                append_audit_event(
+                    self.audit_file, "http.request", actor=f"client:{client}",
+                    details={"method": self.command, "route": route, "status": int(status)},
+                )
+            except (OSError, RuntimeError, TypeError, ValueError):
+                _AUDIT_LOGGER.exception("dashboard_audit_write_failed")
+                status = HTTPStatus.SERVICE_UNAVAILABLE
+                payload = {"error": "audit_unavailable", "message": "security audit trail is unavailable"}
         body = json.dumps(
             payload, ensure_ascii=False, allow_nan=False, separators=(",", ":")
         ).encode("utf-8")
@@ -128,11 +143,11 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Retry-After", str(self.retry_after))
         self.end_headers()
         self.wfile.write(body)
-        if urlsplit(self.path).path.startswith("/api/v1/"):
+        if route.startswith("/api/v1/"):
             client = self.client_address[0] if self.client_address else "unknown"
             _AUDIT_LOGGER.info(
                 "dashboard_api_request method=%s route=%s status=%d client=%s",
-                self.command, urlsplit(self.path).path, int(status), client,
+                self.command, route, int(status), client,
             )
 
     def _authorized(self) -> bool:
@@ -293,6 +308,7 @@ def make_dashboard_handler(
     api_token: str | None = None,
     api_keys_file: str | Path | None = None,
     sessions_file: str | Path | None = None,
+    audit_file: str | Path | None = None,
     rate_limit: int = DEFAULT_RATE_LIMIT,
     rate_window_seconds: float = DEFAULT_RATE_WINDOW_SECONDS,
 ) -> type[DashboardRequestHandler]:
@@ -310,6 +326,7 @@ def make_dashboard_handler(
             "api_token": api_token,
             "api_keys_file": Path(api_keys_file).expanduser() if api_keys_file is not None else None,
             "sessions_file": Path(sessions_file).expanduser() if sessions_file is not None else None,
+            "audit_file": Path(audit_file).expanduser() if audit_file is not None else None,
             "api_scopes": frozenset(),
             "rate_limiter": InMemoryRateLimiter(
                 limit=rate_limit, window_seconds=rate_window_seconds
@@ -349,9 +366,10 @@ def serve_dashboard(
         if sessions_path.exists():
             from .sessions import list_sessions
             list_sessions(sessions_path)
+        audit_file = os.environ.get(AUDIT_FILE_ENV, ".a-eval/security-audit.jsonl")
         handler = make_dashboard_handler(
             registry_dir, experiment_store, api_keys_file=keys_file,
-            sessions_file=sessions_path,
+            sessions_file=sessions_path, audit_file=audit_file,
         )
     else:
         api_token = load_api_token()
