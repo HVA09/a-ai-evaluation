@@ -19,7 +19,6 @@ from .dataset_registry import (
     load_registered_dataset,
     register_dataset,
 )
-from .incidents import build_incident_report
 from .experiments import (
     compare_experiments,
     export_experiments,
@@ -29,6 +28,7 @@ from .experiments import (
     rank_experiments,
     save_experiment,
 )
+from .incidents import build_incident_report
 from .rbac import ROLES
 from .security_alerts import evaluate_security_alerts
 from .sessions import create_session, list_sessions, revoke_session
