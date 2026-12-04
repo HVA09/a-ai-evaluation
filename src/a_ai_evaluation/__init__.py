@@ -8,6 +8,7 @@ from .dataset import (
     dataset_from_payload,
     load_dataset,
 )
+from .experiments import list_experiments, load_experiment, save_experiment
 from .models import EvaluationCase, EvaluationResult, ModelResponse
 from .regression import detect_regressions
 from .reporting import build_comparison_report, write_comparison_report
@@ -24,8 +25,11 @@ __all__ = [
     "dataset_fingerprint",
     "dataset_from_payload",
     "detect_regressions",
+    "list_experiments",
     "load_dataset",
+    "load_experiment",
     "run_benchmark",
+    "save_experiment",
     "write_comparison_report",
 ]
 __version__ = "0.1.0"
