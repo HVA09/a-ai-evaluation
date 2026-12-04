@@ -170,6 +170,8 @@ def compare_experiments(
             not isinstance(case_id, str) or not case_id for case_id in case_ids
         ):
             raise ValueError("experiment results must contain valid case IDs")
+        if len(case_ids) != len(set(case_ids)):
+            raise ValueError("experiment results must contain unique case IDs")
         if expected_case_ids is None:
             expected_case_ids = case_ids
         elif case_ids != expected_case_ids:
@@ -192,8 +194,8 @@ def compare_experiments(
                 or not isinstance(item.get("latency_ms"), (int, float))
             ):
                 raise TypeError("experiment results must include numeric latency_ms values")
-            if item["latency_ms"] < 0:
-                raise ValueError("latency_ms values must be non-negative")
+            if not math.isfinite(item["latency_ms"]) or item["latency_ms"] < 0:
+                raise ValueError("latency_ms values must be finite and non-negative")
             latencies.append(item["latency_ms"])
         ordered = sorted(latencies)
         p50_rank = max(1, (50 * len(ordered) + 99) // 100)
@@ -239,7 +241,9 @@ def rank_experiments(
     Remaining weights are renormalized when a criterion is unavailable.
     """
     comparison = compare_experiments(experiment_ids, store_dir)
-    requested_weights = dict(weights or {"quality": 0.5, "speed": 0.3, "cost": 0.2})
+    requested_weights = dict(
+        {"quality": 0.5, "speed": 0.3, "cost": 0.2} if weights is None else weights
+    )
     allowed = {"quality", "speed", "cost"}
     if not requested_weights or set(requested_weights) - allowed:
         raise ValueError("weights must contain quality, speed, and/or cost only")
