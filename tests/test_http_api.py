@@ -312,7 +312,7 @@ def test_http_api_fails_closed_when_audit_log_is_tampered(tmp_path):
     append_audit_event(audit, "prior.event")
     record = json.loads(audit.read_text())
     record["event_type"] = "tampered"
-    audit.write_text(json.dumps(record) + "\\n")
+    audit.write_text(json.dumps(record) + "\n")
     server = ThreadingHTTPServer(
         ("127.0.0.1", 0),
         make_dashboard_handler(
