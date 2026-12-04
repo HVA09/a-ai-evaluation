@@ -154,3 +154,22 @@ Set `A_EVAL_SESSIONS_FILE` to choose the session store path; the default is
 `.a-eval/sessions.json`. Session creation and revocation are local CLI
 operations, not HTTP endpoints. Legacy single-token mode remains unchanged;
 session issuance requires the multi-key API key store.
+
+
+## Security audit trail
+
+The dashboard server persists verified, hash-chained request events by default
+to .a-eval/security-audit.jsonl. Set A_EVAL_AUDIT_LOG_FILE to choose a protected
+location. The log records method, route without query parameters, status, and
+client IP; it never records bearer tokens, query strings, or request/response
+bodies. If the configured audit trail is corrupt or cannot be written, API
+requests fail closed with HTTP 503.
+
+The same file records local API-key and session creation, revocation, and
+role changes performed by the CLI. Verify and inspect it with:
+
+    a-eval audit verify
+    a-eval audit list --limit 100
+
+See [Dashboard Security Audit Trail](dashboard-audit.md) for integrity
+properties, retention guidance, and operational limits.
