@@ -9,8 +9,8 @@ from .dataset import (
     load_dataset,
 )
 from .models import EvaluationCase, EvaluationResult, ModelResponse
-from .reporting import build_comparison_report, write_comparison_report
 from .regression import detect_regressions
+from .reporting import build_comparison_report, write_comparison_report
 from .runner import EvaluationRunner
 
 __all__ = [
