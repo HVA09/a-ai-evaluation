@@ -5,12 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from getpass import getpass
 from collections.abc import Sequence
+from getpass import getpass
 from pathlib import Path
 
 from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key
-from .sessions import create_session, list_sessions, revoke_session
 from .dataset import load_dataset
 from .dataset_registry import (
     diff_registered_datasets,
@@ -27,6 +26,7 @@ from .experiments import (
     rank_experiments,
     save_experiment,
 )
+from .sessions import create_session, list_sessions, revoke_session
 
 
 def validate_dataset(path: Path) -> int:
