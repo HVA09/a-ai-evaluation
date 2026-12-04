@@ -11,6 +11,8 @@ from pathlib import Path
 from .dataset import load_dataset
 from .experiments import (
     compare_experiments,
+    export_experiments,
+    import_experiments,
     list_experiments,
     load_experiment,
     rank_experiments,
@@ -90,6 +92,13 @@ def build_parser() -> argparse.ArgumentParser:
         help='optional metadata as a JSON object, e.g. \'{"git_revision":"abc123"}\'',
     )
 
+    export = experiment_commands.add_parser("export", help="export selected experiments to a JSON bundle")
+    export.add_argument("experiment_ids", nargs="+", help="experiment IDs to export")
+    export.add_argument("--output", type=Path, required=True, help="new bundle file path")
+
+    import_command = experiment_commands.add_parser("import", help="import experiments from a JSON bundle")
+    import_command.add_argument("bundle", type=Path, help="JSON bundle to import")
+
     return parser
 
 
@@ -144,6 +153,22 @@ def main(argv: Sequence[str] | None = None) -> int:
             parser.error(f"cannot save experiment: {exc}")
         print(f"Saved experiment: {record['experiment_id']}")
         print(f"Store: {args.store}")
+        return 0
+
+    if args.experiment_command == "export":
+        try:
+            result = export_experiments(args.experiment_ids, args.store, args.output)
+        except (TypeError, ValueError, FileExistsError, OSError) as exc:
+            parser.error(f"cannot export experiments: {exc}")
+        print(f"Exported {result['count']} experiment(s) to {result['output_path']}")
+        return 0
+
+    if args.experiment_command == "import":
+        try:
+            imported = import_experiments(args.bundle, args.store)
+        except (TypeError, ValueError, FileExistsError, OSError) as exc:
+            parser.error(f"cannot import experiments: {exc}")
+        print(f"Imported {len(imported)} experiment(s): {', '.join(imported)}")
         return 0
 
     if args.experiment_command == "list":
