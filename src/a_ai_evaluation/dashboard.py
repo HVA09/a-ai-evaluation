@@ -19,7 +19,7 @@ def _result_objects(record: dict[str, Any]) -> list[EvaluationResult]:
     results = []
     for item in raw_results:
         if not isinstance(item, dict):
-            raise ValueError("experiment results must be objects")
+            raise TypeError("experiment results must be objects")
         results.append(EvaluationResult(
             case_id=item["case_id"],
             provider=item["provider"],
@@ -128,7 +128,7 @@ def dashboard_regression(
     baseline_dataset = baseline.get("dataset")
     candidate_dataset = candidate.get("dataset")
     if not isinstance(baseline_dataset, dict) or not isinstance(candidate_dataset, dict):
-        raise ValueError("both experiments must include dataset provenance")
+        raise TypeError("both experiments must include dataset provenance")
     if baseline_dataset.get("fingerprint") != candidate_dataset.get("fingerprint"):
         raise ValueError("experiments must use identical dataset content")
     report = detect_regressions(
