@@ -100,3 +100,30 @@ and aligned case IDs.
 - There is no TLS, CORS policy, pagination, or remote deployment support.
   Keep the service on loopback; do not expose it through a reverse proxy or
   port forward.
+
+
+## Multiple application keys and scopes
+
+For independent credentials, create a local key store and configure
+`A_EVAL_API_KEYS_FILE` instead of the legacy token variables. The key store
+contains SHA-256 digests only; a newly generated high-entropy secret is shown
+once by the CLI and cannot be recovered later. The store is written with
+owner-only permissions (0600 on POSIX systems).
+
+```bash
+a-eval dashboard-keys --store "$HOME/.config/a-eval/api-keys.json" create \
+  --name reporting-service --scopes overview:read datasets:read
+a-eval dashboard-keys --store "$HOME/.config/a-eval/api-keys.json" list
+a-eval dashboard-keys --store "$HOME/.config/a-eval/api-keys.json" revoke KEY_ID
+export A_EVAL_API_KEYS_FILE="$HOME/.config/a-eval/api-keys.json"
+a-eval dashboard
+```
+
+Supported scopes are `overview:read`, `datasets:read`,
+`experiments:read`, `compare:read`, `rank:read`, and
+`regression:read`. A request without the endpoint's scope receives HTTP 403;
+invalid or revoked keys receive HTTP 401. Revocation takes effect on the next
+request. The key-store mode and legacy token configuration are mutually
+exclusive. Keep the file private and backed up securely; losing it requires
+issuing replacement keys. Key management is local CLI functionality only;
+there are no HTTP key-creation or revocation endpoints.
