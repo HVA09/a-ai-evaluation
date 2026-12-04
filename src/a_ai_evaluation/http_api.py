@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .api_keys import authenticate_api_key, list_api_keys
+from .api_keys import authenticate_api_key, list_api_keys\nfrom .audit import append_audit_event
 from .dashboard import (
     dashboard_compare,
     dashboard_datasets,
@@ -31,7 +31,7 @@ from .sessions import authenticate_session
 TOKEN_ENV = "A_EVAL_API_TOKEN"
 TOKEN_FILE_ENV = "A_EVAL_API_TOKEN_FILE"
 API_KEYS_FILE_ENV = "A_EVAL_API_KEYS_FILE"
-SESSIONS_FILE_ENV = "A_EVAL_SESSIONS_FILE"
+SESSIONS_FILE_ENV = "A_EVAL_SESSIONS_FILE"\nAUDIT_FILE_ENV = "A_EVAL_AUDIT_LOG_FILE"
 MIN_TOKEN_LENGTH = 32
 
 
@@ -355,7 +355,7 @@ def serve_dashboard(
         )
     else:
         api_token = load_api_token()
-        handler = make_dashboard_handler(registry_dir, experiment_store, api_token=api_token)
+        audit_file = os.environ.get(AUDIT_FILE_ENV, ".a-eval/security-audit.jsonl")\n        handler = make_dashboard_handler(\n            registry_dir, experiment_store, api_token=api_token, audit_file=audit_file\n        )
     server = ThreadingHTTPServer((host, port), handler)
     try:
         print(f"Dashboard API listening on http://{host}:{server.server_port}")
