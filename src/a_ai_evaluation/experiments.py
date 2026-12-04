@@ -459,7 +459,11 @@ def import_experiments(
             created_paths.append(destination)
         return identifiers
     except FileExistsError as exc:
-        raise FileExistsError(f"experiment already exists during import: {exc.filename or exc}") from exc
+        for path in created_paths:
+            path.unlink(missing_ok=True)
+        raise FileExistsError(
+            f"experiment already exists during import: {exc.filename or exc}"
+        ) from exc
     except Exception:
         for path in created_paths:
             path.unlink(missing_ok=True)
