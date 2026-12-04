@@ -41,7 +41,7 @@ def list_incident_cases(audit_path: str) -> list[dict[str, Any]]:
         details = event["details"]
         incident_id = details.get("incident_id")
         if not isinstance(incident_id, str):
-            raise RuntimeError("invalid incident lifecycle event in audit trail")
+            raise TypeError("invalid incident lifecycle event in audit trail")
         if event["event_type"] == "incident.opened":
             if incident_id in state:
                 raise RuntimeError("duplicate incident opening event in audit trail")
