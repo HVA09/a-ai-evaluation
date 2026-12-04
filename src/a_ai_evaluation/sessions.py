@@ -1,6 +1,7 @@
 """Local expiring dashboard sessions backed by hashed bearer secrets."""
 from __future__ import annotations
 
+import copy
 import hashlib
 import hmac
 import json
@@ -100,10 +101,12 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
     secret = "aesess_" + secrets.token_urlsafe(36)
     target = Path(path).expanduser()
     with _LOCK:
-        if target.exists():
+        existed = target.exists()
+        if existed:
             data = _read(target)
         else:
             data = {"schema_version": SCHEMA_VERSION, "sessions": []}
+        original_data = copy.deepcopy(data)
         session_id = secrets.token_hex(8)
         record = {
             "session_id": session_id, "key_id": identity["key_id"],
@@ -114,9 +117,16 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
         data["sessions"].append(record)
         _write(target, data)
         if audit_path is not None:
-            append_audit_event(audit_path, "session.created", actor="local_cli",
-                               details={"session_id": session_id, "key_id": identity["key_id"],
-                                        "expires_at": timestamp + ttl_seconds})
+            try:
+                append_audit_event(audit_path, "session.created", actor="local_cli",
+                                   details={"session_id": session_id, "key_id": identity["key_id"],
+                                            "expires_at": timestamp + ttl_seconds})
+            except Exception:
+                if existed:
+                    _write(target, original_data)
+                else:
+                    target.unlink(missing_ok=True)
+                raise
     return {
         "session_id": session_id, "secret": secret, "key_id": identity["key_id"],
         "scopes": identity["scopes"], "created_at": timestamp,
@@ -155,6 +165,7 @@ def revoke_session(path: str | Path, session_id: str, *,
                    audit_path: str | Path | None = None) -> dict:
     with _LOCK:
         data = _read(path)
+        original_data = copy.deepcopy(data)
         matches = [item for item in data["sessions"] if item["session_id"] == session_id]
         if not matches:
             raise KeyError("unknown session ID")
@@ -162,6 +173,10 @@ def revoke_session(path: str | Path, session_id: str, *,
         _write(path, data)
         safe_record = {key: value for key, value in matches[0].items() if key != "token_sha256"}
         if audit_path is not None:
-            append_audit_event(audit_path, "session.revoked", actor="local_cli",
-                               details={"session_id": session_id, "key_id": safe_record["key_id"]})
+            try:
+                append_audit_event(audit_path, "session.revoked", actor="local_cli",
+                                   details={"session_id": session_id, "key_id": safe_record["key_id"]})
+            except Exception:
+                _write(path, original_data)
+                raise
         return safe_record
