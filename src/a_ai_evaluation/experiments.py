@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import tempfile
@@ -157,12 +158,22 @@ def compare_experiments(
         raise ValueError("experiments must use identical dataset content")
 
     comparisons = []
+    expected_case_ids: list[str] | None = None
     for record in records:
         report = record["report"]
         summary = report.get("summary")
         results = report.get("results")
         if not isinstance(summary, dict) or not isinstance(results, list) or not results:
             raise ValueError("each experiment must contain a non-empty single-model report")
+        case_ids = [item.get("case_id") for item in results if isinstance(item, dict)]
+        if len(case_ids) != len(results) or any(
+            not isinstance(case_id, str) or not case_id for case_id in case_ids
+        ):
+            raise ValueError("experiment results must contain valid case IDs")
+        if expected_case_ids is None:
+            expected_case_ids = case_ids
+        elif case_ids != expected_case_ids:
+            raise ValueError("experiments must contain the same cases in the same order")
         identities = {
             (item.get("provider"), item.get("model"))
             for item in results
@@ -211,4 +222,112 @@ def compare_experiments(
         "report_type": "historical_experiment_comparison",
         "dataset": dataset_records[0],
         "comparisons": comparisons,
+    }
+
+
+
+def rank_experiments(
+    experiment_ids: list[str],
+    store_dir: str | Path,
+    *,
+    weights: Mapping[str, float] | None = None,
+) -> dict[str, Any]:
+    """Rank saved runs with transparent min-max normalization.
+
+    Quality is maximized using pass rate; latency and known estimated cost
+    are minimized. Cost is excluded unless every run has a known total.
+    Remaining weights are renormalized when a criterion is unavailable.
+    """
+    comparison = compare_experiments(experiment_ids, store_dir)
+    requested_weights = dict(weights or {"quality": 0.5, "speed": 0.3, "cost": 0.2})
+    allowed = {"quality", "speed", "cost"}
+    if not requested_weights or set(requested_weights) - allowed:
+        raise ValueError("weights must contain quality, speed, and/or cost only")
+    for name, value in requested_weights.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise TypeError(f"{name} weight must be numeric")
+        if not math.isfinite(value) or value < 0:
+            raise ValueError(f"{name} weight must be finite and non-negative")
+    if sum(requested_weights.values()) <= 0:
+        raise ValueError("at least one weight must be greater than zero")
+    if any(requested_weights.get(name, 0) > 0 for name in ("quality", "speed")) is False:
+        if not all(item["summary"].get("estimated_cost_total") is not None
+                   for item in comparison["comparisons"]):
+            raise ValueError("cost-only ranking requires known cost for every experiment")
+
+    summaries = [item["summary"] for item in comparison["comparisons"]]
+    metric_values: dict[str, list[float]] = {
+        "quality": [],
+        "speed": [],
+        "cost": [],
+    }
+    for summary in summaries:
+        for criterion, field in (
+            ("quality", "pass_rate"),
+            ("speed", "mean_latency_ms"),
+            ("cost", "estimated_cost_total"),
+        ):
+            value = summary.get(field)
+            if criterion == "cost" and value is None:
+                continue
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                raise ValueError(f"all experiments must include a valid {field}")
+            if not math.isfinite(value) or value < 0:
+                raise ValueError(f"{field} must be finite and non-negative")
+            if criterion == "quality" and value > 1:
+                raise ValueError("pass_rate must be between 0 and 1")
+            metric_values[criterion].append(float(value))
+
+    active = ["quality", "speed"]
+    cost_complete = all(item["summary"].get("estimated_cost_total") is not None
+                        for item in comparison["comparisons"])
+    if cost_complete and requested_weights.get("cost", 0) > 0:
+        active.append("cost")
+    active_weights = {name: requested_weights.get(name, 0.0) for name in active}
+    weight_total = sum(active_weights.values())
+    if weight_total <= 0:
+        raise ValueError("active ranking criteria must have positive combined weight")
+    active_weights = {name: value / weight_total for name, value in active_weights.items()}
+
+    normalized: dict[str, list[float]] = {}
+    for criterion in active:
+        values = metric_values[criterion]
+        low, high = min(values), max(values)
+        if high == low:
+            normalized[criterion] = [1.0] * len(values)
+        elif criterion == "quality":
+            normalized[criterion] = [(value - low) / (high - low) for value in values]
+        else:
+            normalized[criterion] = [(high - value) / (high - low) for value in values]
+
+    ranked = []
+    for index, item in enumerate(comparison["comparisons"]):
+        component_scores = {
+            name: normalized[name][index] for name in active
+        }
+        score = sum(active_weights[name] * component_scores[name] for name in active)
+        ranked.append({
+            "experiment_id": item["experiment_id"],
+            "provider": item["provider"],
+            "model": item["model"],
+            "score": score,
+            "components": component_scores,
+            "metrics": item["summary"],
+        })
+    ranked.sort(key=lambda item: -item["score"])
+    for position, item in enumerate(ranked, start=1):
+        item["rank"] = position
+
+    return {
+        "schema_version": "1.0",
+        "report_type": "historical_experiment_ranking",
+        "dataset": comparison["dataset"],
+        "criteria": active,
+        "weights": active_weights,
+        "cost_excluded_reason": (
+            None if "cost" in active
+            else "Estimated cost is unknown for at least one experiment or has zero requested weight"
+        ),
+        "ranking": ranked,
+        "method": "min-max normalization; quality maximized; latency and cost minimized",
     }
