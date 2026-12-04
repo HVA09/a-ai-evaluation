@@ -125,9 +125,10 @@ def test_historical_comparison_rejects_duplicate_case_ids(tmp_path):
 def test_historical_comparison_rejects_non_finite_latency(tmp_path):
     import math
 
-    invalid_latency = _report()
-    invalid_latency["results"][0]["latency_ms"] = math.inf
-    save_experiment(invalid_latency, tmp_path, experiment_id="run-infinite")
+    save_experiment(_report(), tmp_path, experiment_id="run-infinite")
+    record_path = tmp_path / "run-infinite.json"
+    record = record_path.read_text(encoding="utf-8").replace('"latency_ms": 10.0', '"latency_ms": Infinity')
+    record_path.write_text(record, encoding="utf-8")
     save_experiment(_report("model-b"), tmp_path, experiment_id="run-b")
 
     with pytest.raises(ValueError, match="finite and non-negative"):
