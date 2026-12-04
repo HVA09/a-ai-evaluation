@@ -7,6 +7,7 @@ from urllib.request import Request, urlopen
 
 import pytest
 
+
 from a_ai_evaluation import (
     DatasetSnapshot,
     EvaluationCase,
@@ -17,6 +18,7 @@ from a_ai_evaluation import (
 from a_ai_evaluation.http_api import (
     TOKEN_ENV,
     TOKEN_FILE_ENV,
+    InMemoryRateLimiter,
     load_api_token,
     make_dashboard_handler,
     serve_dashboard,
@@ -221,3 +223,49 @@ def test_load_api_token_accepts_environment_and_secret_file(tmp_path):
 def test_load_api_token_rejects_missing_weak_or_ambiguous_configuration(environment):
     with pytest.raises(RuntimeError):
         load_api_token(environment)
+
+
+
+def test_http_api_rate_limits_authenticated_routes_and_audits_without_secrets(tmp_path, caplog):
+    import logging
+
+    registry, store = _seed(tmp_path)
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        make_dashboard_handler(
+            registry, store, api_token=TEST_TOKEN, rate_limit=2, rate_window_seconds=30
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    caplog.set_level(logging.INFO, logger="a_ai_evaluation.dashboard.audit")
+    try:
+        assert _get(base, "/api/v1/overview")[0] == 200
+        assert _get(base, "/api/v1/overview")[0] == 200
+        with pytest.raises(HTTPError) as limited:
+            _get(base, "/api/v1/overview?private_query=must-not-be-logged")
+        assert limited.value.code == 429
+        assert limited.value.headers["Retry-After"] == "30"
+        payload = json.loads(limited.value.read())
+        assert payload["error"] == "rate_limited"
+        assert TEST_TOKEN not in caplog.text
+        assert "private_query" not in caplog.text
+        assert "dashboard_api_request" in caplog.text
+        assert "route=/api/v1/overview" in caplog.text
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_in_memory_rate_limiter_resets_and_bounds_client_state():
+    now = [100.0]
+    limiter = InMemoryRateLimiter(
+        limit=1, window_seconds=10, max_clients=1, clock=lambda: now[0]
+    )
+    assert limiter.allow("client-a") == (True, 0)
+    assert limiter.allow("client-a") == (False, 10)
+    assert limiter.allow("client-b") == (False, 10)
+    now[0] = 111.0
+    assert limiter.allow("client-b") == (True, 0)
