@@ -53,7 +53,8 @@ def verify_audit_log(path: str | Path) -> dict:
                     "previous_hash", "event_hash",
                 }:
                     raise ValueError(f"invalid audit record at line {line_number}")
-                if (record["sequence"] != count + 1
+                if (not isinstance(record["sequence"], int) or isinstance(record["sequence"], bool)
+                    or record["sequence"] != count + 1
                     or record["previous_hash"] != previous
                     or not isinstance(record["timestamp"], str)
                     or not isinstance(record["event_type"], str)
@@ -115,9 +116,12 @@ def append_audit_event(
         try:
             if hasattr(os, "fchmod"):
                 os.fchmod(fd, 0o600)
-            written = os.write(fd, encoded)
-            if written != len(encoded):
-                raise OSError("incomplete audit record write")
+            remaining = memoryview(encoded)
+            while remaining:
+                written = os.write(fd, remaining)
+                if written <= 0:
+                    raise OSError("incomplete audit record write")
+                remaining = remaining[written:]
             os.fsync(fd)
         finally:
             os.close(fd)
