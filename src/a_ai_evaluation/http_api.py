@@ -6,6 +6,7 @@ import hmac
 import ipaddress
 import json
 import logging
+import math
 import os
 import threading
 import time
@@ -67,7 +68,7 @@ class InMemoryRateLimiter:
                 return True, 0
             started, count = bucket
             if count >= self.limit:
-                return False, max(1, int(self.window_seconds - (now - started)))
+                return False, max(1, math.ceil(self.window_seconds - (now - started)))
             self._buckets[client] = (started, count + 1)
             return True, 0
 
