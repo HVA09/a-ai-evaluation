@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from getpass import getpass
 from pathlib import Path
 
-from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key
+from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key, set_api_key_role
 from .dataset import load_dataset
 from .dataset_registry import (
     diff_registered_datasets,
@@ -26,6 +26,7 @@ from .experiments import (
     rank_experiments,
     save_experiment,
 )
+from .rbac import ROLES
 from .sessions import create_session, list_sessions, revoke_session
 
 
@@ -48,11 +49,7 @@ def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
 
 
 def _strict_json_loads(value: str) -> object:
-    return json.loads(
-        value,
-        parse_constant=_reject_json_constant,
-        object_pairs_hook=_unique_json_object,
-    )
+    return json.loads(value, parse_constant=_reject_json_constant, object_pairs_hook=_unique_json_object)
 
 
 def _json_print(value: object) -> None:
@@ -67,12 +64,8 @@ def build_parser() -> argparse.ArgumentParser:
     commands = parser.add_subparsers(dest="command")
 
     datasets = commands.add_parser("datasets", help="manage immutable registered dataset versions")
-    datasets.add_argument(
-        "--store",
-        type=Path,
-        default=Path(".a-eval/datasets"),
-        help="dataset registry directory (default: .a-eval/datasets)",
-    )
+    datasets.add_argument("--store", type=Path, default=Path(".a-eval/datasets"),
+                          help="dataset registry directory (default: .a-eval/datasets)")
     dataset_commands = datasets.add_subparsers(dest="dataset_command", required=True)
     dataset_commands.add_parser("list", help="list registered dataset versions")
     dataset_save = dataset_commands.add_parser("register", help="register a new immutable dataset version")
@@ -88,32 +81,33 @@ def build_parser() -> argparse.ArgumentParser:
     dashboard = commands.add_parser("dashboard", help="serve the read-only local dashboard HTTP API")
     dashboard.add_argument("--host", default="127.0.0.1", help="bind address (default: loopback only)")
     dashboard.add_argument("--port", type=int, default=8765, help="TCP port (default: 8765)")
-    dashboard.add_argument(
-        "--datasets-store",
-        type=Path,
-        default=Path(".a-eval/datasets"),
-        help="dataset registry directory",
-    )
-    dashboard.add_argument(
-        "--experiments-store",
-        type=Path,
-        default=Path(".a-eval/experiments"),
-        help="experiment store directory",
-    )
+    dashboard.add_argument("--datasets-store", type=Path, default=Path(".a-eval/datasets"),
+                           help="dataset registry directory")
+    dashboard.add_argument("--experiments-store", type=Path, default=Path(".a-eval/experiments"),
+                           help="experiment store directory")
 
     key_commands = commands.add_parser("dashboard-keys", help="manage local dashboard API keys")
-    key_commands.add_argument("--store", type=Path, default=Path(".a-eval/api-keys.json"), help="API key store path")
+    key_commands.add_argument("--store", type=Path, default=Path(".a-eval/api-keys.json"),
+                              help="API key store path")
     key_subcommands = key_commands.add_subparsers(dest="key_command", required=True)
     key_create = key_subcommands.add_parser("create", help="create a key and display its secret once")
     key_create.add_argument("--name", required=True, help="application or integration label")
-    key_create.add_argument("--scopes", nargs="+", choices=sorted(SCOPES), default=sorted(SCOPES))
+    access = key_create.add_mutually_exclusive_group()
+    access.add_argument("--role", choices=sorted(ROLES), help="built-in RBAC role")
+    access.add_argument("--scopes", nargs="+", choices=sorted(SCOPES),
+                        help="explicit custom scopes (legacy-compatible)")
     key_subcommands.add_parser("list", help="list key metadata without secrets")
     key_revoke = key_subcommands.add_parser("revoke", help="revoke one key ID")
     key_revoke.add_argument("key_id")
+    key_role = key_subcommands.add_parser("set-role", help="change a key's built-in role")
+    key_role.add_argument("key_id")
+    key_role.add_argument("role", choices=sorted(ROLES))
 
     session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
-    session_commands.add_argument("--store", type=Path, default=Path(".a-eval/sessions.json"), help="session store path")
-    session_commands.add_argument("--keys-store", type=Path, default=Path(".a-eval/api-keys.json"), help="API key store path")
+    session_commands.add_argument("--store", type=Path, default=Path(".a-eval/sessions.json"),
+                                  help="session store path")
+    session_commands.add_argument("--keys-store", type=Path, default=Path(".a-eval/api-keys.json"),
+                                  help="API key store path")
     session_subcommands = session_commands.add_subparsers(dest="session_command", required=True)
     session_create = session_subcommands.add_parser("create", help="create a session from an API key")
     session_create.add_argument("--ttl", type=int, default=28800, help="lifetime in seconds (60 to 2592000)")
@@ -125,52 +119,36 @@ def build_parser() -> argparse.ArgumentParser:
     validate.add_argument("dataset", type=Path, help="JSON dataset to validate")
 
     experiments = commands.add_parser("experiments", help="manage saved experiment records")
-    experiments.add_argument(
-        "--store",
-        type=Path,
-        default=Path(".a-eval/experiments"),
-        help="experiment store directory (default: .a-eval/experiments)",
-    )
-    experiment_commands = experiments.add_subparsers(
-        dest="experiment_command", required=True
-    )
+    experiments.add_argument("--store", type=Path, default=Path(".a-eval/experiments"),
+                             help="experiment store directory (default: .a-eval/experiments)")
+    experiment_commands = experiments.add_subparsers(dest="experiment_command", required=True)
     experiment_commands.add_parser("list", help="list saved experiments")
-
     show = experiment_commands.add_parser("show", help="show one saved experiment")
     show.add_argument("experiment_id")
-
     compare = experiment_commands.add_parser("compare", help="compare saved experiments")
     compare.add_argument("experiment_ids", nargs="+", help="at least two experiment IDs")
-
     rank = experiment_commands.add_parser("rank", help="rank saved experiments")
     rank.add_argument("experiment_ids", nargs="+", help="at least two experiment IDs")
     rank.add_argument("--quality-weight", type=float, default=0.5)
     rank.add_argument("--speed-weight", type=float, default=0.3)
     rank.add_argument("--cost-weight", type=float, default=0.2)
-
     save = experiment_commands.add_parser("save", help="save a report JSON file as an experiment")
     save.add_argument("report", type=Path, help="evaluation report JSON file")
     save.add_argument("--id", dest="experiment_id", help="optional unique experiment ID")
-    save.add_argument(
-        "--metadata",
-        help='optional metadata as a JSON object, e.g. \'{"git_revision":"abc123"}\'',
-    )
-
+    save.add_argument("--metadata", help='optional metadata as a JSON object, e.g. \'{"git_revision":"abc123"}\'')
     export = experiment_commands.add_parser("export", help="export selected experiments to a JSON bundle")
     export.add_argument("experiment_ids", nargs="+", help="experiment IDs to export")
     export.add_argument("--output", type=Path, required=True, help="new bundle file path")
-
     import_command = experiment_commands.add_parser("import", help="import experiments from a JSON bundle")
     import_command.add_argument("bundle", type=Path, help="JSON bundle to import")
-
     return parser
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    if raw_args and raw_args[0] not in {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "-h", "--help"}:
-        # Backward compatibility: a-eval path/to/dataset.json
+    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions"}
+    if raw_args and raw_args[0] not in commands | {"-h", "--help"}:
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
         legacy_args = legacy.parse_args(raw_args)
@@ -187,11 +165,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "dashboard-keys":
         try:
             if args.key_command == "create":
-                _json_print(create_api_key(args.store, args.name, args.scopes))
+                _json_print(create_api_key(args.store, args.name, args.scopes, role=args.role))
             elif args.key_command == "list":
                 _json_print(list_api_keys(args.store) if args.store.exists() else [])
             elif args.key_command == "revoke":
                 _json_print(revoke_api_key(args.store, args.key_id))
+            elif args.key_command == "set-role":
+                _json_print(set_api_key_role(args.store, args.key_id, args.role))
         except (TypeError, ValueError, KeyError, RuntimeError, OSError, FileExistsError) as exc:
             parser.error(f"cannot manage dashboard API keys: {exc}")
         return 0
@@ -211,14 +191,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "dashboard":
         from .http_api import serve_dashboard
-
         try:
-            serve_dashboard(
-                args.datasets_store,
-                args.experiments_store,
-                host=args.host,
-                port=args.port,
-            )
+            serve_dashboard(args.datasets_store, args.experiments_store, host=args.host, port=args.port)
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             parser.error(f"cannot start dashboard API: {exc}")
         return 0
@@ -231,31 +205,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "datasets":
         try:
             if args.dataset_command == "register":
-                result = register_dataset(load_dataset(args.dataset), args.store)
-                _json_print(result)
+                _json_print(register_dataset(load_dataset(args.dataset), args.store))
             elif args.dataset_command == "list":
                 _json_print(list_registered_datasets(args.store))
             elif args.dataset_command == "show":
                 snapshot = load_registered_dataset(args.dataset_id, args.version, args.store)
-                _json_print({
-                    **snapshot.metadata(),
-                    "cases": [
-                        {
-                            "case_id": case.case_id,
-                            "prompt": case.prompt,
-                            "expected": case.expected,
-                            "tags": list(case.tags),
-                            "metadata": case.metadata,
-                        }
-                        for case in snapshot.cases
-                    ],
-                })
+                _json_print({**snapshot.metadata(), "cases": [
+                    {"case_id": case.case_id, "prompt": case.prompt, "expected": case.expected,
+                     "tags": list(case.tags), "metadata": case.metadata}
+                    for case in snapshot.cases
+                ]})
             elif args.dataset_command == "diff":
-                _json_print(
-                    diff_registered_datasets(
-                        args.dataset_id, args.before_version, args.after_version, args.store
-                    )
-                )
+                _json_print(diff_registered_datasets(args.dataset_id, args.before_version,
+                                                     args.after_version, args.store))
         except (TypeError, ValueError, FileExistsError, FileNotFoundError, NotADirectoryError, OSError) as exc:
             parser.error(f"cannot manage dataset registry: {exc}")
         return 0
@@ -278,12 +240,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             if not isinstance(metadata, dict):
                 parser.error("--metadata must be a JSON object")
         try:
-            record = save_experiment(
-                report,
-                args.store,
-                experiment_id=args.experiment_id,
-                metadata=metadata,
-            )
+            record = save_experiment(report, args.store, experiment_id=args.experiment_id, metadata=metadata)
         except (TypeError, ValueError, FileExistsError, OSError) as exc:
             parser.error(f"cannot save experiment: {exc}")
         print(f"Saved experiment: {record['experiment_id']}")
@@ -318,35 +275,24 @@ def main(argv: Sequence[str] | None = None) -> int:
             identity = "unknown"
             if results and isinstance(results[0], dict):
                 identity = f"{results[0].get('provider', 'unknown')}/{results[0].get('model', 'unknown')}"
-            print(
-                f"{record['experiment_id']}  {identity}  "
-                f"pass_rate={summary.get('pass_rate', 'n/a')}  "
-                f"mean_latency_ms={summary.get('mean_latency_ms', 'n/a')}  "
-                f"{record.get('created_at', '')}"
-            )
+            print(f"{record['experiment_id']}  {identity}  pass_rate={summary.get('pass_rate', 'n/a')}  "
+                  f"mean_latency_ms={summary.get('mean_latency_ms', 'n/a')}  {record.get('created_at', '')}")
         return 0
 
     if args.experiment_command == "show":
         _json_print(load_experiment(args.experiment_id, args.store))
         return 0
-
     if args.experiment_command == "compare":
         if len(args.experiment_ids) < 2:
             parser.error("experiments compare requires at least two experiment IDs")
         _json_print(compare_experiments(args.experiment_ids, args.store))
         return 0
-
     if args.experiment_command == "rank":
         if len(args.experiment_ids) < 2:
             parser.error("experiments rank requires at least two experiment IDs")
-        weights = {
-            "quality": args.quality_weight,
-            "speed": args.speed_weight,
-            "cost": args.cost_weight,
-        }
+        weights = {"quality": args.quality_weight, "speed": args.speed_weight, "cost": args.cost_weight}
         _json_print(rank_experiments(args.experiment_ids, args.store, weights=weights))
         return 0
-
     parser.error("unknown command")
     return 2
 
