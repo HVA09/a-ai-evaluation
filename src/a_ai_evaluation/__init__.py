@@ -8,6 +8,12 @@ from .dataset import (
     dataset_from_payload,
     load_dataset,
 )
+from .dataset_registry import (
+    diff_registered_datasets,
+    list_registered_datasets,
+    load_registered_dataset,
+    register_dataset,
+)
 from .experiments import (
     compare_experiments,
     export_experiments,
@@ -34,12 +40,16 @@ __all__ = [
     "dataset_fingerprint",
     "dataset_from_payload",
     "detect_regressions",
+    "diff_registered_datasets",
     "export_experiments",
     "import_experiments",
     "list_experiments",
+    "list_registered_datasets",
     "load_dataset",
+    "load_registered_dataset",
     "load_experiment",
     "rank_experiments",
+    "register_dataset",
     "run_benchmark",
     "save_experiment",
     "write_comparison_report",
