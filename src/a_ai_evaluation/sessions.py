@@ -12,7 +12,7 @@ import threading
 import time
 from pathlib import Path
 
-from .api_keys import identify_api_key, list_api_keys
+from .api_keys import identify_api_key, list_api_keys\nfrom .audit import append_audit_event
 
 _LOCK = threading.RLock()
 SCHEMA_VERSION = "1.0"
@@ -88,7 +88,7 @@ def _write(path: str | Path, data: dict) -> None:
 
 
 def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
-                   *, ttl_seconds: int = DEFAULT_TTL_SECONDS, now: float | None = None) -> dict:
+                   *, ttl_seconds: int = DEFAULT_TTL_SECONDS, now: float | None = None,\n                   audit_path: str | Path | None = None) -> dict:
     if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= MAX_TTL_SECONDS:
         raise ValueError("session TTL must be between 60 seconds and 30 days")
     identity = identify_api_key(api_keys_file, api_key)
@@ -145,7 +145,7 @@ def list_sessions(path: str | Path) -> list[dict]:
             for item in data["sessions"]]
 
 
-def revoke_session(path: str | Path, session_id: str) -> dict:
+def revoke_session(path: str | Path, session_id: str, *,\n                   audit_path: str | Path | None = None) -> dict:
     with _LOCK:
         data = _read(path)
         matches = [item for item in data["sessions"] if item["session_id"] == session_id]
