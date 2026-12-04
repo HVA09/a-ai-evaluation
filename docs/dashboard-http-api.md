@@ -4,33 +4,66 @@ The optional HTTP adapter exposes the read-only dashboard queries over a small
 JSON API. It uses Python's standard library only; no web framework or runtime
 dependency is added.
 
+## Configure authentication
+
+Every /api/v1/* endpoint requires an HTTP Bearer token. The unauthenticated
+/healthz liveness endpoint is the only exception.
+
+Configure exactly one of these environment variables before starting the
+server:
+
+- A_EVAL_API_TOKEN: the token value (at least 32 characters).
+- A_EVAL_API_TOKEN_FILE: path to a local text file containing the token.
+
+Generate a high-entropy token locally, for example with
+python -c "import secrets; print(secrets.token_urlsafe(48))".
+For a token file on POSIX systems, restrict access to its owner
+(chmod 600 /path/to/a-eval-api-token). Keep the token and token file out of
+version control, logs, shell history, and shared folders. Do not pass the token
+as a command-line argument. The server refuses to start if the token is absent,
+too short, unreadable, or configured through both variables.
+
 ## Start the server
 
 ```bash
+export A_EVAL_API_TOKEN_FILE="$HOME/.config/a-eval/api-token"
 a-eval dashboard --host 127.0.0.1 --port 8765 \
   --datasets-store .a-eval/datasets \
   --experiments-store .a-eval/experiments
 ```
 
 The server binds to a loopback interface only. Non-loopback bind addresses are
-rejected because this initial API has no authentication or TLS. Do not expose
-the service through a reverse proxy or port forward. Stop it with Ctrl+C.
+rejected even when a token is configured; authentication does not replace TLS
+or a deliberate remote-deployment security design. Stop it with Ctrl+C.
+
+## Authenticate requests
+
+Send the token in the standard Authorization header:
+
+```bash
+curl -H "Authorization: Bearer $A_EVAL_API_TOKEN" \
+  http://127.0.0.1:8765/api/v1/overview
+```
+
+Do not put tokens in query strings. Missing or invalid credentials receive
+HTTP 401 with a generic response; token values are never returned in errors
+or written to request logs. Token comparison uses a constant-time comparison.
 
 ## Endpoints
 
 All endpoints are read-only and return JSON. Responses include
-`Cache-Control: no-store`.
+Cache-Control: no-store.
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/healthz` | Liveness check |
-| GET | `/api/v1/overview` | Dataset/experiment counts and latest experiment |
-| GET | `/api/v1/datasets` | Registered dataset versions |
-| GET | `/api/v1/experiments` | Compact saved experiment rows |
-| GET | `/api/v1/compare?ids=run-a,run-b` | Historical comparison |
-| GET | `/api/v1/rank?ids=run-a,run-b` | Weighted ranking |
-| GET | `/api/v1/rank?ids=run-a,run-b&weights=%7B%22quality%22%3A0.7%2C%22speed%22%3A0.3%7D` | Ranking with explicit JSON weights |
-| GET | `/api/v1/regression?baseline_id=run-a&candidate_id=run-b` | Regression check |
+| GET | /healthz | Unauthenticated liveness check |
+| GET | /api/v1/overview | Dataset/experiment counts and latest experiment |
+| GET | /api/v1/datasets | Registered dataset versions |
+| GET | /api/v1/experiments | Compact saved experiment rows |
+| GET | /api/v1/compare?ids=run-a,run-b | Historical comparison |
+| GET | /api/v1/rank?ids=run-a,run-b | Weighted ranking |
+| GET | /api/v1/rank?ids=run-a,run-b&weights=%7B%22quality%22%3A0.7%2C%22speed%22%3A0.3%7D | Ranking with explicit JSON weights |
+| GET | /api/v1/regression?baseline_id=run-a&candidate_id=run-b | Regression check |
 
 Comparison, ranking, and regression use the same validation and metric rules as
 the Python dashboard service. Regression requires matching dataset fingerprints
@@ -38,6 +71,7 @@ and aligned case IDs.
 
 ## Error behavior and boundaries
 
+- Missing or invalid bearer credentials on API routes return HTTP 401.
 - Invalid or incomplete query parameters return HTTP 400.
 - Unknown routes and missing records return HTTP 404.
 - Non-GET methods return HTTP 405; no write endpoints exist.
@@ -46,5 +80,6 @@ and aligned case IDs.
 - The API reads only the configured local stores. It does not invoke model
   providers, access the network on their behalf, mutate records, or persist
   dashboard state.
-- There is no authentication, authorization, CORS policy, TLS, pagination, or
-  remote deployment support in this initial local-only version.
+- There is no TLS, CORS policy, pagination, or remote deployment support.
+  Keep the service on loopback; do not expose it through a reverse proxy or
+  port forward.
