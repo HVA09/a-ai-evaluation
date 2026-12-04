@@ -1,13 +1,16 @@
 import json
-from urllib.error import HTTPError
-from urllib.request import Request, urlopen
 import threading
 from http.server import ThreadingHTTPServer
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
 
 import pytest
 
 from a_ai_evaluation.api_keys import (
-    authenticate_api_key, create_api_key, list_api_keys, revoke_api_key,
+    authenticate_api_key,
+    create_api_key,
+    list_api_keys,
+    revoke_api_key,
 )
 from a_ai_evaluation.http_api import make_dashboard_handler
 
