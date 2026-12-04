@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from getpass import getpass
 from pathlib import Path
 
-from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key, set_api_key_role
+from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key, set_api_key_role\nfrom .audit import read_audit_events, verify_audit_log
 from .dataset import load_dataset
 from .dataset_registry import (
     diff_registered_datasets,
@@ -103,7 +103,7 @@ def build_parser() -> argparse.ArgumentParser:
     key_role.add_argument("key_id")
     key_role.add_argument("role", choices=sorted(ROLES))
 
-    session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
+    audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")\n    audit_commands.add_argument("--store", type=Path, default=Path(".a-eval/security-audit.jsonl"),\n                                help="security audit log path")\n    audit_subcommands = audit_commands.add_subparsers(dest="audit_command", required=True)\n    audit_subcommands.add_parser("verify", help="verify the complete audit hash chain")\n    audit_list = audit_subcommands.add_parser("list", help="show verified audit events")\n    audit_list.add_argument("--limit", type=int, default=100, help="maximum newest events to show")\n\n    session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
     session_commands.add_argument("--store", type=Path, default=Path(".a-eval/sessions.json"),
                                   help="session store path")
     session_commands.add_argument("--keys-store", type=Path, default=Path(".a-eval/api-keys.json"),
@@ -147,7 +147,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions"}
+    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit"}
     if raw_args and raw_args[0] not in commands | {"-h", "--help"}:
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -165,13 +165,13 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "dashboard-keys":
         try:
             if args.key_command == "create":
-                _json_print(create_api_key(args.store, args.name, args.scopes, role=args.role))
+                _json_print(create_api_key(args.store, args.name, args.scopes, role=args.role, audit_path=audit_path))
             elif args.key_command == "list":
                 _json_print(list_api_keys(args.store) if args.store.exists() else [])
             elif args.key_command == "revoke":
-                _json_print(revoke_api_key(args.store, args.key_id))
+                _json_print(revoke_api_key(args.store, args.key_id, audit_path=audit_path))
             elif args.key_command == "set-role":
-                _json_print(set_api_key_role(args.store, args.key_id, args.role))
+                _json_print(set_api_key_role(args.store, args.key_id, args.role, audit_path=audit_path))
         except (TypeError, ValueError, KeyError, RuntimeError, OSError, FileExistsError) as exc:
             parser.error(f"cannot manage dashboard API keys: {exc}")
         return 0
@@ -180,11 +180,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         try:
             if args.session_command == "create":
                 api_key = getpass("API key (input hidden): ")
-                _json_print(create_session(args.store, args.keys_store, api_key, ttl_seconds=args.ttl))
+                _json_print(create_session(args.store, args.keys_store, api_key, ttl_seconds=args.ttl, audit_path=audit_path))
             elif args.session_command == "list":
                 _json_print(list_sessions(args.store) if args.store.exists() else [])
             elif args.session_command == "revoke":
-                _json_print(revoke_session(args.store, args.session_id))
+                _json_print(revoke_session(args.store, args.session_id, audit_path=audit_path))
         except (TypeError, ValueError, KeyError, RuntimeError, OSError) as exc:
             parser.error(f"cannot manage dashboard sessions: {exc}")
         return 0
