@@ -38,7 +38,7 @@ def _read(path: str | Path) -> dict:
     seen = set()
     for item in data["keys"]:
         if not isinstance(item, dict):
-            raise RuntimeError("invalid API key record")
+            raise TypeError("API key record must be an object")
         fields = {"key_id", "name", "token_sha256", "scopes", "revoked", "created_at"}
         if set(item) not in (fields, fields | {"role"}):
             raise RuntimeError("invalid API key record")
