@@ -66,3 +66,30 @@ fingerprint and exactly one provider/model identity per run. It reports pass rat
 mean score, mean latency, nearest-rank p50/p95 latency, and token/cost totals when
 known. Unknown usage remains `null`. Results retain the caller's requested order;
 the API deliberately does not invent a composite winner or rank incomparable runs.
+
+## Rank historical runs
+
+`rank_experiments` produces an explainable weighted ranking for saved runs:
+
+```python
+from a_ai_evaluation import rank_experiments
+
+ranking = rank_experiments(
+    ["support-model-v1", "support-model-v2"],
+    ".a-eval/experiments",
+)
+```
+
+The default weights are quality 50%, speed 30%, and cost 20%. Quality uses pass
+rate (higher is better); speed uses mean latency (lower is better); cost uses
+the recorded estimated-cost total (lower is better). Each active metric is
+min-max normalized across the compared runs, then combined using normalized
+weights. Identical values receive equal component scores.
+
+Cost participates only when every compared run has a known estimated-cost total.
+Otherwise it is excluded and the remaining requested weights are renormalized.
+The result includes the active criteria, effective weights, component scores,
+measured metrics, and an explanation when cost is excluded. This is a relative
+ranking of the selected runs, not a statistical significance test or a guarantee
+of performance on other datasets. Runs must share the same dataset fingerprint
+and ordered case IDs. Callers can supply non-negative custom weights.
