@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import tempfile
@@ -25,7 +26,10 @@ def _digest(secret: str) -> str:
 
 def _read(path: str | Path) -> dict:
     try:
-        data = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+        data = json.loads(
+            Path(path).expanduser().read_text(encoding="utf-8"),
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError(f"invalid JSON constant: {value}")),
+        )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise RuntimeError("cannot read session store or store is malformed") from exc
     if not isinstance(data, dict) or set(data) != {"schema_version", "sessions"}:
@@ -50,8 +54,11 @@ def _read(path: str | Path) -> dict:
             or len(item["scopes"]) != len(set(item["scopes"]))
             or not isinstance(item["created_at"], (int, float))
             or isinstance(item["created_at"], bool)
+            or not math.isfinite(item["created_at"])
             or not isinstance(item["expires_at"], (int, float))
             or isinstance(item["expires_at"], bool)
+            or not math.isfinite(item["expires_at"])
+            or item["expires_at"] <= item["created_at"]
             or not isinstance(item["revoked"], bool)):
             raise RuntimeError("invalid session record")
         seen.add(item["session_id"])
@@ -125,7 +132,8 @@ def authenticate_session(path: str | Path, api_keys_file: str | Path, supplied: 
         equal = hmac.compare_digest(candidate, item["token_sha256"])
         parent = parent_keys.get(item["key_id"])
         if (equal and not item["revoked"] and item["expires_at"] > timestamp
-            and parent is not None and not parent["revoked"]):
+            and parent is not None and not parent["revoked"]
+            and set(item["scopes"]) == set(parent["scopes"])):
             matched = item["scopes"]
     return list(matched) if matched is not None else None
 
