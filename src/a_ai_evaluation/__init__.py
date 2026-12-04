@@ -36,7 +36,11 @@ from .incident_lifecycle import list_incident_cases, open_incident_case, transit
 from .incidents import build_incident_report
 from .models import EvaluationCase, EvaluationResult, ModelResponse
 from .pipeline import run_registered_benchmark
-from .policy_enforcement import SecurityPolicyError, enforce_security_policy, evaluate_security_policy
+from .policy_enforcement import (
+    SecurityPolicyError,
+    enforce_security_policy,
+    evaluate_security_policy,
+)
 from .regression import detect_regressions
 from .reporting import build_comparison_report, write_comparison_report
 from .runner import EvaluationRunner
@@ -48,6 +52,7 @@ __all__ = [
     "EvaluationResult",
     "EvaluationRunner",
     "ModelResponse",
+    "SecurityPolicyError",
     "build_comparison_report",
     "build_incident_report",
     "compare_datasets",
@@ -62,11 +67,10 @@ __all__ = [
     "dataset_from_payload",
     "detect_regressions",
     "diff_registered_datasets",
+    "enforce_security_policy",
     "evaluate_security_alerts",
     "evaluate_security_governance",
     "evaluate_security_policy",
-    "enforce_security_policy",
-    "SecurityPolicyError",
     "export_experiments",
     "import_experiments",
     "list_experiments",
