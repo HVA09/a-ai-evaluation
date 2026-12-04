@@ -55,7 +55,7 @@ def test_incident_report_handles_empty_alerts():
 def test_incident_report_rejects_unknown_or_malformed_alerts():
     with pytest.raises(ValueError, match="no incident playbook"):
         build_incident_report({"alerts": [{"code": "unknown"}]})
-    with pytest.raises(ValueError, match="each alert"):
+    with pytest.raises(TypeError, match="each alert"):
         build_incident_report({"alerts": ["bad"]})
     with pytest.raises(ValueError, match="must be a list"):
         build_incident_report({"alerts": None})
