@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .dataset import DatasetSnapshot
 from .models import EvaluationResult
 
 
@@ -13,10 +14,7 @@ def _usage_summary(results: list[EvaluationResult], metric: str) -> dict[str, in
     values = [result.metrics.get(metric) for result in results]
     known = [value for value in values if value is not None]
     complete = bool(values) and len(known) == len(values)
-    return {
-        f"{metric}_known": len(known),
-        f"{metric}_total": sum(known) if complete else None,
-    }
+    return {f"{metric}_known": len(known), f"{metric}_total": sum(known) if complete else None}
 
 
 def _latency_percentile(results: list[EvaluationResult], percentile: int) -> float:
@@ -28,43 +26,39 @@ def _latency_percentile(results: list[EvaluationResult], percentile: int) -> flo
     return values[rank - 1]
 
 
-def build_report(results: list[EvaluationResult]) -> dict[str, Any]:
+def _attach_dataset(report: dict[str, Any], dataset: DatasetSnapshot | None) -> None:
+    if dataset is not None:
+        if not isinstance(dataset, DatasetSnapshot):
+            raise TypeError("dataset must be a DatasetSnapshot")
+        report["dataset"] = dataset.metadata()
+
+
+def build_report(results: list[EvaluationResult], *, dataset: DatasetSnapshot | None = None) -> dict[str, Any]:
     total = len(results)
     passed = sum(result.passed for result in results)
     summary: dict[str, Any] = {
-        "total": total,
-        "passed": passed,
-        "failed": total - passed,
+        "total": total, "passed": passed, "failed": total - passed,
         "pass_rate": passed / total if total else 0.0,
-        "mean_score": (
-            sum(result.score for result in results) / total if total else 0.0
-        ),
-        "mean_latency_ms": (
-            sum(result.latency_ms for result in results) / total if total else 0.0
-        ),
+        "mean_score": sum(result.score for result in results) / total if total else 0.0,
+        "mean_latency_ms": sum(result.latency_ms for result in results) / total if total else 0.0,
     }
     for metric in ("input_tokens", "output_tokens", "estimated_cost"):
         summary.update(_usage_summary(results, metric))
-
-    return {
-        "schema_version": "1.0",
-        "summary": summary,
-        "results": [result.to_dict() for result in results],
-    }
+    report = {"schema_version": "1.0", "summary": summary, "results": [r.to_dict() for r in results]}
+    _attach_dataset(report, dataset)
+    return report
 
 
-def build_comparison_report(
-    results_by_adapter: dict[str, list[EvaluationResult]],
-) -> dict[str, Any]:
+def build_comparison_report(results_by_adapter: dict[str, list[EvaluationResult]], *, dataset: DatasetSnapshot | None = None) -> dict[str, Any]:
     """Build a side-by-side report, requiring identical case ordering per adapter."""
     if not results_by_adapter:
         raise ValueError("at least one adapter result set is required")
-
+    if dataset is not None and not isinstance(dataset, DatasetSnapshot):
+        raise TypeError("dataset must be a DatasetSnapshot")
     expected_case_ids: list[str] | None = None
     reports: dict[str, dict[str, Any]] = {}
     comparisons: list[dict[str, Any]] = []
     results_by_case: dict[str, dict[str, dict[str, Any]]] = {}
-
     for adapter, results in results_by_adapter.items():
         if not isinstance(adapter, str) or not adapter.strip():
             raise ValueError("adapter labels must be non-empty strings")
@@ -75,8 +69,7 @@ def build_comparison_report(
             expected_case_ids = case_ids
         elif case_ids != expected_case_ids:
             raise ValueError("all adapters must be evaluated on the same cases in the same order")
-
-        report = build_report(results)
+        report = build_report(results, dataset=dataset)
         summary = dict(report["summary"])
         summary["latency_p50_ms"] = _latency_percentile(results, 50)
         summary["latency_p95_ms"] = _latency_percentile(results, 95)
@@ -85,45 +78,32 @@ def build_comparison_report(
         comparisons.append({"adapter": adapter, "summary": summary})
         for result in results:
             results_by_case.setdefault(result.case_id, {})[adapter] = {
-                "passed": result.passed,
-                "score": result.score,
-                "latency_ms": result.latency_ms,
-                "error": result.error,
+                "passed": result.passed, "score": result.score,
+                "latency_ms": result.latency_ms, "error": result.error,
             }
-
     case_comparisons = [
         {"case_id": case_id, "adapters": results_by_case[case_id]}
         for case_id in (expected_case_ids or [])
     ]
-    return {
-        "schema_version": "1.0",
-        "report_type": "benchmark_comparison",
-        "case_ids": expected_case_ids or [],
-        "comparisons": comparisons,
-        "case_comparisons": case_comparisons,
-        "reports": reports,
+    report = {
+        "schema_version": "1.0", "report_type": "benchmark_comparison",
+        "case_ids": expected_case_ids or [], "comparisons": comparisons,
+        "case_comparisons": case_comparisons, "reports": reports,
     }
+    _attach_dataset(report, dataset)
+    return report
 
 
-def write_json_report(results: list[EvaluationResult], destination: str | Path) -> Path:
+def write_json_report(results: list[EvaluationResult], destination: str | Path, *, dataset: DatasetSnapshot | None = None) -> Path:
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(build_report(results), indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
+    path.write_text(json.dumps(build_report(results, dataset=dataset), indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return path
 
 
-def write_comparison_report(
-    results_by_adapter: dict[str, list[EvaluationResult]],
-    destination: str | Path,
-) -> Path:
+def write_comparison_report(results_by_adapter: dict[str, list[EvaluationResult]], destination: str | Path, *, dataset: DatasetSnapshot | None = None) -> Path:
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(build_comparison_report(results_by_adapter), indent=2, ensure_ascii=False)
-        + "\n",
-        encoding="utf-8",
-    )
+    payload = build_comparison_report(results_by_adapter, dataset=dataset)
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return path
