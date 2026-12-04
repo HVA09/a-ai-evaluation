@@ -93,12 +93,18 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         except FileNotFoundError:
             self._send_json(
                 HTTPStatus.NOT_FOUND,
-                {\n                    "error": "not_found",\n                    "message": "requested record or local store was not found",\n                },
+                {
+                    "error": "not_found",
+                    "message": "requested record or local store was not found",
+                },
             )
         except (OSError, KeyError):
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                {\n                    "error": "storage_error",\n                    "message": "local dashboard data could not be read",\n                },
+                {
+                    "error": "storage_error",
+                    "message": "local dashboard data could not be read",
+                },
             )
 
     def do_POST(self) -> None:  # noqa: N802
