@@ -32,10 +32,11 @@ pytest
 
 ## Local dashboard
 
-The local read-only dashboard backend and HTTP API are documented in
-[Dashboard Backend](docs/dashboard-backend.md) and
-[Dashboard HTTP API](docs/dashboard-http-api.md). Start the loopback-only API
-with `a-eval dashboard` after registering datasets and saving experiments.
+The local read-only dashboard backend, HTTP API, and role-based access control
+are documented in [Dashboard Backend](docs/dashboard-backend.md),
+[Dashboard HTTP API](docs/dashboard-http-api.md), and
+[Dashboard RBAC](docs/dashboard-rbac.md). Start the loopback-only API with
+a-eval dashboard after registering datasets and saving experiments.
 
 ## Status
 
