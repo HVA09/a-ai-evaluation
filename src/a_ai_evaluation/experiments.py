@@ -339,3 +339,131 @@ def rank_experiments(
         "ranking": ranked,
         "method": "min-max normalization; quality maximized; latency and cost minimized",
     }
+
+
+
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON constant is not allowed: {value}")
+
+
+def _unique_json_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON object key: {key}")
+        result[key] = value
+    return result
+
+
+def _read_strict_json(path: str | Path) -> Any:
+    return json.loads(
+        Path(path).read_text(encoding="utf-8"),
+        parse_constant=_reject_json_constant,
+        object_pairs_hook=_unique_json_object,
+    )
+
+
+def _validate_import_record(record: Any) -> dict[str, Any]:
+    if not isinstance(record, dict) or record.get("record_schema_version") != _RECORD_SCHEMA:
+        raise ValueError("bundle contains an invalid or unsupported experiment record")
+    identifier = _validate_id(record.get("experiment_id"))
+    if not isinstance(record.get("created_at"), str) or not record["created_at"]:
+        raise ValueError(f"experiment {identifier} has an invalid created_at")
+    if not isinstance(record.get("metadata"), dict):
+        raise ValueError(f"experiment {identifier} metadata must be an object")
+    report = record.get("report")
+    if not isinstance(report, dict) or not isinstance(report.get("schema_version"), str):
+        raise ValueError(f"experiment {identifier} report must be an object with schema_version")
+    if record.get("dataset") != report.get("dataset"):
+        raise ValueError(f"experiment {identifier} dataset provenance does not match its report")
+    # Ensure every field is valid finite JSON and detach it from caller-owned objects.
+    return _json_copy(record, f"experiment {identifier}")
+
+
+def export_experiments(
+    experiment_ids: list[str],
+    store_dir: str | Path,
+    output_path: str | Path,
+) -> dict[str, Any]:
+    """Export selected saved experiments to a portable JSON bundle without overwriting files."""
+    if not isinstance(experiment_ids, list) or not experiment_ids:
+        raise ValueError("at least one experiment ID is required")
+    identifiers = [_validate_id(item) for item in experiment_ids]
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("experiment IDs must be unique")
+    records = [_validate_import_record(load_experiment(item, store_dir)) for item in identifiers]
+    bundle = {
+        "bundle_schema_version": "1.0",
+        "exported_at": datetime.now(UTC).isoformat(),
+        "experiments": records,
+    }
+    payload = (json.dumps(bundle, indent=2, ensure_ascii=False, allow_nan=False) + "\\n").encode("utf-8")
+    destination = Path(output_path)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=destination.parent, prefix=".a-eval-export-", suffix=".tmp", delete=False
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(payload)
+            temporary.flush()
+            os.fsync(temporary.fileno())
+        os.link(temporary_path, destination)
+    except FileExistsError as exc:
+        raise FileExistsError(f"export file already exists: {destination}") from exc
+    finally:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+    return {
+        "bundle_schema_version": bundle["bundle_schema_version"],
+        "output_path": str(destination),
+        "experiment_ids": identifiers,
+        "count": len(records),
+    }
+
+
+def import_experiments(
+    bundle_path: str | Path,
+    store_dir: str | Path,
+) -> list[str]:
+    """Import a validated bundle without overwriting records; roll back on publication failure."""
+    bundle = _read_strict_json(bundle_path)
+    if not isinstance(bundle, dict) or bundle.get("bundle_schema_version") != "1.0":
+        raise ValueError("invalid or unsupported experiment bundle")
+    records = bundle.get("experiments")
+    if not isinstance(records, list) or not records:
+        raise ValueError("experiment bundle must contain at least one record")
+    validated = [_validate_import_record(record) for record in records]
+    identifiers = [record["experiment_id"] for record in validated]
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("bundle experiment IDs must be unique")
+
+    directory = Path(store_dir)
+    directory.mkdir(parents=True, exist_ok=True)
+    created_paths: list[Path] = []
+    temporary_paths: list[Path] = []
+    try:
+        for record in validated:
+            destination = directory / f"{record['experiment_id']}.json"
+            payload = (json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\\n").encode("utf-8")
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=directory, prefix=".experiment-import-", suffix=".tmp", delete=False
+            ) as temporary:
+                temporary_path = Path(temporary.name)
+                temporary_paths.append(temporary_path)
+                temporary.write(payload)
+                temporary.flush()
+                os.fsync(temporary.fileno())
+            os.link(temporary_path, destination)
+            created_paths.append(destination)
+        return identifiers
+    except FileExistsError as exc:
+        raise FileExistsError(f"experiment already exists during import: {exc.filename or exc}") from exc
+    except Exception:
+        for path in created_paths:
+            path.unlink(missing_ok=True)
+        raise
+    finally:
+        for path in temporary_paths:
+            path.unlink(missing_ok=True)
