@@ -31,6 +31,7 @@ from .experiments import (
     rank_experiments,
     save_experiment,
 )
+from .incidents import build_incident_report
 from .models import EvaluationCase, EvaluationResult, ModelResponse
 from .pipeline import run_registered_benchmark
 from .regression import detect_regressions
@@ -45,6 +46,7 @@ __all__ = [
     "EvaluationRunner",
     "ModelResponse",
     "build_comparison_report",
+    "build_incident_report",
     "compare_datasets",
     "compare_experiments",
     "dashboard_compare",
