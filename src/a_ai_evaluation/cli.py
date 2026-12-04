@@ -3,27 +3,14 @@
 from __future__ import annotations
 
 import argparse
-import json
 from pathlib import Path
 
-from .models import EvaluationCase
+from .dataset import load_dataset
 
 
 def validate_dataset(path: Path) -> int:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(payload, list):
-        raise TypeError("Dataset root must be a JSON array")
-    for index, item in enumerate(payload):
-        if not isinstance(item, dict):
-            raise TypeError(f"Case at index {index} must be an object")
-        EvaluationCase(
-            case_id=item["case_id"],
-            prompt=item["prompt"],
-            expected=item.get("expected"),
-            tags=tuple(item.get("tags", [])),
-            metadata=item.get("metadata", {}),
-        )
-    return len(payload)
+    """Validate a legacy or versioned dataset and return its case count."""
+    return len(load_dataset(path).cases)
 
 
 def main() -> None:
