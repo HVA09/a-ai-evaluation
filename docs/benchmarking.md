@@ -46,3 +46,47 @@ Keep the dataset version with each report. Results are descriptive, not proof of
 significance. They do not control for provider-side sampling, model revisions, queueing, or
 infrastructure variance. Character counts from the draft A Core PoC are not token counts,
 and unknown costs are never estimated.
+
+## Dataset provenance and regression checks
+
+Datasets can be loaded as legacy JSON arrays or as a versioned envelope:
+
+```json
+{
+  "schema_version": "1.0",
+  "dataset_id": "support-quality",
+  "version": "2026-12-04",
+  "cases": [
+    {"case_id": "greeting-1", "prompt": "Say hello", "expected": "Hello"}
+  ]
+}
+```
+
+A `DatasetSnapshot` exposes a SHA-256 fingerprint over ordered case content.
+`compare_datasets(before, after)` reports added, removed, changed, and unchanged
+case IDs. Reports may embed dataset ID, version, fingerprint, and case count as
+additive metadata while retaining report schema version `1.0`. Legacy dataset
+arrays remain supported and simply have no declared dataset ID or version.
+
+Compare two aligned result sequences with `detect_regressions`:
+
+```python
+from a_ai_evaluation import detect_regressions
+
+regression = detect_regressions(
+    baseline_results,
+    candidate_results,
+    max_pass_rate_drop=0.02,
+    max_mean_score_drop=0.03,
+    max_latency_increase_ratio=0.10,
+)
+```
+
+The detector requires the same non-empty case IDs in the same order. It reports
+aggregate pass-rate/mean-score/mean-latency changes and per-case pass-to-fail,
+score-drop, and latency-increase events. Thresholds are tolerated changes and
+comparisons are deterministic; they are not statistical significance tests.
+A zero-latency baseline with positive candidate latency is flagged, while its
+relative increase is represented as null because the ratio is undefined.
+No historical runs are fabricated or persisted automatically: callers supply
+the baseline and candidate results explicitly.
