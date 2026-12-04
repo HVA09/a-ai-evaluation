@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from a_ai_evaluation.models import EvaluationResult
@@ -53,5 +55,6 @@ def test_rejects_invalid_thresholds(threshold):
 
 def test_zero_baseline_latency_is_handled_without_division_error():
     report = detect_regressions([_result("a", latency=0.0)], [_result("a", latency=1.0)])
-    assert report["summary"]["latency_increase_ratio"] == float("inf")
+    assert report["summary"]["latency_increase_ratio"] is None
+    json.dumps(report, allow_nan=False)
     assert "mean_latency_increase" in report["aggregate_regressions"]
