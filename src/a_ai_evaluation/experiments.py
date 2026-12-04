@@ -250,10 +250,14 @@ def rank_experiments(
             raise ValueError(f"{name} weight must be finite and non-negative")
     if sum(requested_weights.values()) <= 0:
         raise ValueError("at least one weight must be greater than zero")
-    if any(requested_weights.get(name, 0) > 0 for name in ("quality", "speed")) is False:
-        if not all(item["summary"].get("estimated_cost_total") is not None
-                   for item in comparison["comparisons"]):
-            raise ValueError("cost-only ranking requires known cost for every experiment")
+    if (
+        not any(requested_weights.get(name, 0) > 0 for name in ("quality", "speed"))
+        and not all(
+            item["summary"].get("estimated_cost_total") is not None
+            for item in comparison["comparisons"]
+        )
+    ):
+        raise ValueError("cost-only ranking requires known cost for every experiment")
 
     summaries = [item["summary"] for item in comparison["comparisons"]]
     metric_values: dict[str, list[float]] = {
@@ -271,7 +275,7 @@ def rank_experiments(
             if criterion == "cost" and value is None:
                 continue
             if isinstance(value, bool) or not isinstance(value, (int, float)):
-                raise ValueError(f"all experiments must include a valid {field}")
+                raise TypeError(f"all experiments must include a numeric {field}")
             if not math.isfinite(value) or value < 0:
                 raise ValueError(f"{field} must be finite and non-negative")
             if criterion == "quality" and value > 1:
