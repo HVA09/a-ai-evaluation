@@ -370,10 +370,10 @@ def _validate_import_record(record: Any) -> dict[str, Any]:
     if not isinstance(record.get("created_at"), str) or not record["created_at"]:
         raise ValueError(f"experiment {identifier} has an invalid created_at")
     if not isinstance(record.get("metadata"), dict):
-        raise ValueError(f"experiment {identifier} metadata must be an object")
+        raise TypeError(f"experiment {identifier} metadata must be an object")
     report = record.get("report")
     if not isinstance(report, dict) or not isinstance(report.get("schema_version"), str):
-        raise ValueError(f"experiment {identifier} report must be an object with schema_version")
+        raise TypeError(f"experiment {identifier} report must be an object with schema_version")
     if record.get("dataset") != report.get("dataset"):
         raise ValueError(f"experiment {identifier} dataset provenance does not match its report")
     # Ensure every field is valid finite JSON and detach it from caller-owned objects.
