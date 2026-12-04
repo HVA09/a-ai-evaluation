@@ -140,3 +140,18 @@ def authenticate_api_key(path: str | Path, supplied: str) -> list[str] | None:
         if equal and not item["revoked"]:
             matched = item["scopes"]
     return list(matched) if matched is not None else None
+
+
+def identify_api_key(path: str | Path, supplied: str) -> dict | None:
+    """Return active key metadata for a valid secret, without returning its digest."""
+    if not isinstance(supplied, str) or not supplied:
+        return None
+    candidate = _digest(supplied)
+    with _LOCK:
+        data = _read(path)
+    match = None
+    for item in data["keys"]:
+        equal = hmac.compare_digest(candidate, item["token_sha256"])
+        if equal and not item["revoked"]:
+            match = {"key_id": item["key_id"], "scopes": list(item["scopes"])}
+    return match
