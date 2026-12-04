@@ -106,7 +106,7 @@ def build_parser() -> argparse.ArgumentParser:
     key_role.add_argument("role", choices=sorted(ROLES))
 
     audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")
-    audit_commands.add_argument("--store", type=Path, default=Path(".a-eval/security-audit.jsonl"),
+    audit_commands.add_argument("--store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")),
                                 help="security audit log path")
     audit_subcommands = audit_commands.add_subparsers(dest="audit_command", required=True)
     audit_subcommands.add_parser("verify", help="verify the complete audit hash chain")
