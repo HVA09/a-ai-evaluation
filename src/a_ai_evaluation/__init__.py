@@ -37,7 +37,6 @@ from .regression import detect_regressions
 from .reporting import build_comparison_report, write_comparison_report
 from .runner import EvaluationRunner
 from .security_alerts import evaluate_security_alerts
-from .security_monitor import evaluate_security_alerts
 
 __all__ = [
     "DatasetSnapshot",
@@ -58,7 +57,6 @@ __all__ = [
     "dataset_from_payload",
     "detect_regressions",
     "diff_registered_datasets",
-    "evaluate_security_alerts",
     "evaluate_security_alerts",
     "export_experiments",
     "import_experiments",
