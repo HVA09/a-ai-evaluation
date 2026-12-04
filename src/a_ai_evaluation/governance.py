@@ -26,7 +26,7 @@ def _current_time(value: datetime | None) -> datetime:
 
 def _key_age_days(created_at: Any, now: datetime) -> int:
     if not isinstance(created_at, str):
-        raise RuntimeError("API key creation timestamp is invalid")
+        raise TypeError("API key creation timestamp must be a string")
     try:
         created = datetime.fromisoformat(created_at)
     except ValueError as exc:
