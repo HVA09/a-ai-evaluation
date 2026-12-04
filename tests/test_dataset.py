@@ -76,3 +76,7 @@ def test_report_rejects_dataset_provenance_when_case_order_does_not_match():
     results = [EvaluationResult("b", "fake", "v1", True, 1.0, "ok", 1.0, {})]
     with pytest.raises(ValueError, match="same order"):
         build_report(results, dataset=dataset)
+
+def test_dataset_fingerprint_rejects_non_finite_metadata():
+    with pytest.raises(TypeError, match="JSON-serializable"):
+        dataset_fingerprint([_case("a", "hello", metadata={"score": float("nan")})])
