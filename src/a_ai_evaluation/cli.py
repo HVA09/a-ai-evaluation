@@ -23,6 +23,27 @@ def validate_dataset(path: Path) -> int:
     return len(load_dataset(path).cases)
 
 
+def _reject_json_constant(value: str) -> None:
+    raise ValueError(f"non-standard JSON constant is not allowed: {value}")
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON object key: {key}")
+        result[key] = value
+    return result
+
+
+def _strict_json_loads(value: str) -> object:
+    return json.loads(
+        value,
+        parse_constant=_reject_json_constant,
+        object_pairs_hook=_unique_json_object,
+    )
+
+
 def _json_print(value: object) -> None:
     print(json.dumps(value, indent=2, ensure_ascii=False, allow_nan=False))
 
@@ -97,25 +118,30 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.experiment_command == "save":
         try:
-            report = json.loads(args.report.read_text(encoding="utf-8"))
-        except json.JSONDecodeError as exc:
+            report = _strict_json_loads(args.report.read_text(encoding="utf-8"))
+        except (json.JSONDecodeError, ValueError) as exc:
             parser.error(f"invalid report JSON: {exc}")
         except OSError as exc:
             parser.error(f"cannot read report file: {exc}")
+        if not isinstance(report, dict):
+            parser.error("report JSON must be an object")
         metadata = {}
         if args.metadata is not None:
             try:
-                metadata = json.loads(args.metadata)
-            except json.JSONDecodeError as exc:
+                metadata = _strict_json_loads(args.metadata)
+            except (json.JSONDecodeError, ValueError) as exc:
                 parser.error(f"invalid metadata JSON: {exc}")
             if not isinstance(metadata, dict):
                 parser.error("--metadata must be a JSON object")
-        record = save_experiment(
-            report,
-            args.store,
-            experiment_id=args.experiment_id,
-            metadata=metadata,
-        )
+        try:
+            record = save_experiment(
+                report,
+                args.store,
+                experiment_id=args.experiment_id,
+                metadata=metadata,
+            )
+        except (TypeError, ValueError, FileExistsError, OSError) as exc:
+            parser.error(f"cannot save experiment: {exc}")
         print(f"Saved experiment: {record['experiment_id']}")
         print(f"Store: {args.store}")
         return 0
