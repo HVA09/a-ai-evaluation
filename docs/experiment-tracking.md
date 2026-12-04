@@ -47,3 +47,22 @@ to potentially sensitive prompts, outputs, and metadata.
 This is a file-based history, not a concurrent distributed database. For shared
 multi-host writes, retention policies, access control, or transactional querying, use
 a separately designed storage service. No existing historical runs are backfilled.
+
+## Compare historical runs
+
+Use `compare_experiments` to inspect saved single-model runs:
+
+```python
+from a_ai_evaluation import compare_experiments
+
+comparison = compare_experiments(
+    ["support-model-v1", "support-model-v2"],
+    ".a-eval/experiments",
+)
+```
+
+The comparison requires at least two saved records with the same dataset content
+fingerprint and exactly one provider/model identity per run. It reports pass rate,
+mean score, mean latency, nearest-rank p50/p95 latency, and token/cost totals when
+known. Unknown usage remains `null`. Results retain the caller's requested order;
+the API deliberately does not invent a composite winner or rank incomparable runs.
