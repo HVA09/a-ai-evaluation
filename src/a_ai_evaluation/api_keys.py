@@ -15,7 +15,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .rbac import READ_SCOPES, SCOPES, ROLES, role_for_scopes, role_scopes, validate_role_scopes
+from .rbac import READ_SCOPES, ROLES, SCOPES, role_for_scopes, role_scopes, validate_role_scopes
 
 SCHEMA_VERSION = "1.0"
 _LOCK = threading.RLock()
@@ -39,7 +39,7 @@ def _read(path: str | Path) -> dict:
     seen = set()
     for item in data["keys"]:
         if not isinstance(item, dict):
-            raise RuntimeError("invalid API key record")
+            raise TypeError("invalid API key record")
         fields = {"key_id", "name", "token_sha256", "scopes", "revoked", "created_at"}
         if set(item) not in (fields, fields | {"role"}):
             raise RuntimeError("invalid API key record")
@@ -59,7 +59,6 @@ def _read(path: str | Path) -> dict:
             validate_role_scopes(role, scopes)
         except ValueError as exc:
             raise RuntimeError("API key role and scopes are inconsistent") from exc
-        # Old records predate RBAC and are treated as custom, preserving their exact scopes.
         if "role" not in item:
             item["role"] = "custom"
         seen.add(key_id)
