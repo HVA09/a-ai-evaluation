@@ -15,10 +15,8 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-SCOPES = frozenset({
-    "overview:read", "datasets:read", "experiments:read",
-    "compare:read", "rank:read", "regression:read",
-})
+from .rbac import READ_SCOPES, SCOPES, ROLES, role_for_scopes, role_scopes, validate_role_scopes
+
 SCHEMA_VERSION = "1.0"
 _LOCK = threading.RLock()
 
@@ -40,17 +38,30 @@ def _read(path: str | Path) -> dict:
         raise RuntimeError("unsupported API key store schema")
     seen = set()
     for item in data["keys"]:
-        if not isinstance(item, dict) or set(item) != {"key_id", "name", "token_sha256", "scopes", "revoked", "created_at"}:
+        if not isinstance(item, dict):
+            raise RuntimeError("invalid API key record")
+        fields = {"key_id", "name", "token_sha256", "scopes", "revoked", "created_at"}
+        if set(item) not in (fields, fields | {"role"}):
             raise RuntimeError("invalid API key record")
         key_id, name, digest, scopes, revoked = (item["key_id"], item["name"], item["token_sha256"], item["scopes"], item["revoked"])
+        role = item.get("role", "custom")
         if (not isinstance(key_id, str) or not key_id or key_id in seen or
             not isinstance(name, str) or not name.strip() or
             not isinstance(digest, str) or len(digest) != 64 or
             any(ch not in "0123456789abcdef" for ch in digest) or
             not isinstance(scopes, list) or not scopes or
-            any(scope not in SCOPES for scope in scopes) or len(scopes) != len(set(scopes)) or
+            any(not isinstance(scope, str) or scope not in SCOPES for scope in scopes) or
+            len(scopes) != len(set(scopes)) or
+            not isinstance(role, str) or
             not isinstance(revoked, bool) or not isinstance(item["created_at"], str)):
             raise RuntimeError("invalid API key record")
+        try:
+            validate_role_scopes(role, scopes)
+        except ValueError as exc:
+            raise RuntimeError("API key role and scopes are inconsistent") from exc
+        # Old records predate RBAC and are treated as custom, preserving their exact scopes.
+        if "role" not in item:
+            item["role"] = "custom"
         seen.add(key_id)
     return data
 
@@ -68,7 +79,6 @@ def _write(path: str | Path, data: dict, *, create: bool = False) -> None:
             stream.flush()
             os.fsync(stream.fileno())
         if create:
-            # Hard-link publication prevents two creators from replacing each other.
             os.link(temp_name, target)
             os.unlink(temp_name)
         else:
@@ -82,13 +92,21 @@ def _write(path: str | Path, data: dict, *, create: bool = False) -> None:
             pass
 
 
-def create_api_key(path: str | Path, name: str, scopes=None) -> dict:
-    """Create a key; the returned secret is shown once and is never persisted."""
+def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None = None) -> dict:
+    """Create a key; its generated secret is shown once and never persisted."""
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
         raise ValueError("key name must contain 1 to 100 characters")
-    selected = list(SCOPES if scopes is None else scopes)
-    if not selected or any(scope not in SCOPES for scope in selected) or len(selected) != len(set(selected)):
-        raise ValueError("scopes must be a non-empty unique list of supported scopes")
+    if role is not None:
+        if role not in ROLES:
+            raise ValueError("role must be one of: admin, evaluator, viewer")
+        if scopes is not None:
+            raise ValueError("choose either a built-in role or explicit scopes")
+        selected = role_scopes(role)
+    else:
+        selected = sorted(READ_SCOPES if scopes is None else scopes)
+        if not selected or any(scope not in SCOPES for scope in selected) or len(selected) != len(set(selected)):
+            raise ValueError("scopes must be a non-empty unique list of supported scopes")
+        role = role_for_scopes(selected)
     secret = "aeval_" + secrets.token_urlsafe(36)
     target = Path(path).expanduser()
     with _LOCK:
@@ -99,12 +117,12 @@ def create_api_key(path: str | Path, name: str, scopes=None) -> dict:
         key_id = uuid.uuid4().hex[:16]
         record = {
             "key_id": key_id, "name": name.strip(), "token_sha256": _digest(secret),
-            "scopes": sorted(selected), "revoked": False,
+            "role": role, "scopes": sorted(selected), "revoked": False,
             "created_at": datetime.now(UTC).isoformat(),
         }
         data["keys"].append(record)
         _write(target, data, create=not target.exists())
-    return {"key_id": key_id, "name": name.strip(), "secret": secret, "scopes": sorted(selected)}
+    return {"key_id": key_id, "name": name.strip(), "secret": secret, "role": role, "scopes": sorted(selected)}
 
 
 def list_api_keys(path: str | Path) -> list[dict]:
@@ -126,6 +144,24 @@ def revoke_api_key(path: str | Path, key_id: str) -> dict:
         return {key: value for key, value in matches[0].items() if key != "token_sha256"}
 
 
+def set_api_key_role(path: str | Path, key_id: str, role: str) -> dict:
+    """Replace a key's built-in role; existing sessions fail closed on scope mismatch."""
+    if role not in ROLES:
+        raise ValueError("role must be one of: admin, evaluator, viewer")
+    if not isinstance(key_id, str) or not key_id:
+        raise ValueError("key_id is required")
+    with _LOCK:
+        data = _read(path)
+        matches = [item for item in data["keys"] if item["key_id"] == key_id]
+        if not matches:
+            raise KeyError("unknown API key ID")
+        record = matches[0]
+        record["role"] = role
+        record["scopes"] = role_scopes(role)
+        _write(path, data)
+        return {key: value for key, value in record.items() if key != "token_sha256"}
+
+
 def authenticate_api_key(path: str | Path, supplied: str) -> list[str] | None:
     """Return the active key's scopes, or None; revoked keys never authenticate."""
     if not isinstance(supplied, str) or not supplied:
@@ -134,7 +170,6 @@ def authenticate_api_key(path: str | Path, supplied: str) -> list[str] | None:
     with _LOCK:
         data = _read(path)
     matched = None
-    # Compare every digest to avoid leaking which key ID matched by early exit.
     for item in data["keys"]:
         equal = hmac.compare_digest(candidate, item["token_sha256"])
         if equal and not item["revoked"]:
@@ -143,7 +178,7 @@ def authenticate_api_key(path: str | Path, supplied: str) -> list[str] | None:
 
 
 def identify_api_key(path: str | Path, supplied: str) -> dict | None:
-    """Return active key metadata for a valid secret, without returning its digest."""
+    """Return safe identity metadata for an active key, never its digest."""
     if not isinstance(supplied, str) or not supplied:
         return None
     candidate = _digest(supplied)
@@ -153,5 +188,5 @@ def identify_api_key(path: str | Path, supplied: str) -> dict | None:
     for item in data["keys"]:
         equal = hmac.compare_digest(candidate, item["token_sha256"])
         if equal and not item["revoked"]:
-            match = {"key_id": item["key_id"], "scopes": list(item["scopes"])}
+            match = {"key_id": item["key_id"], "role": item.get("role", "custom"), "scopes": list(item["scopes"])}
     return match
