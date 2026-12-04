@@ -7,7 +7,7 @@ service, send notifications, persist alert state, or transmit telemetry.
 ## Run a monitoring check
 
     a-eval alerts
-    a-eval alerts --window-seconds 900 --failed-auth-threshold 6 --forbidden-threshold 4
+    a-eval alerts --window-seconds 900 --failed-auth-threshold 6 --forbidden-threshold 4 --rate-limit-threshold 12
 
 The command reads the same file configured by `A_EVAL_AUDIT_LOG_FILE`
 (default `.a-eval/security-audit.jsonl`). It verifies the complete hash chain
@@ -16,19 +16,26 @@ command to fail rather than produce potentially misleading results.
 
 ## Detection rules
 
-| Rule | Default | Severity | Behavior |
-|---|---:|---|---|
-| Repeated authentication failures (HTTP 401) | 5 per actor / 10 min | High | Groups by client actor; does not combine different clients |
-| Repeated permission denials (HTTP 403) | 5 per actor / 10 min | Medium | Groups by client actor |
-| API key role changed to admin | Every event | High | Includes key ID and old/new role, never the secret |
-| Other API key role change | Every event | Medium | Records the role transition |
-| API key revoked | Every event | Info | Reports safe key ID metadata |
-| Session revoked | Every event | Info | Reports safe session and parent key IDs |
+| Rule | Default threshold | Severity |
+|---|---:|---|
+| Repeated authentication failures (HTTP 401) | 5 per actor / 5 min | High |
+| Repeated permission denials (HTTP 403) | 5 per actor / 5 min | Medium |
+| Repeated rate-limit responses (HTTP 429) | 10 per actor / 5 min | Medium |
+| API key role changed to admin | Every event | Critical |
+| Other API key role change | Every event | Medium |
+| API key revoked | Every event | Medium |
+| Session revoked | Every event | Low |
+
+HTTP thresholds are grouped by actor so failures from different clients are
+not combined. Role changes and credential revocations produce one alert per
+matching event. Alert records include safe identifiers and event times, never
+bearer secrets, token digests, query strings, authorization headers, or
+request/response bodies.
 
 Only events with valid timestamps inside the trailing window are considered.
-Future-dated and out-of-window events are ignored. Thresholds are configurable
-positive values. The output contains counts and event times, not request
-payloads, query strings, authorization headers, or credentials.
+Future-dated and out-of-window events are ignored. The window and all numeric
+thresholds are configurable positive integers. The JSON response includes
+the number of events analyzed, alert count, severity totals, and alert details.
 
 ## Operational model and limitations
 
