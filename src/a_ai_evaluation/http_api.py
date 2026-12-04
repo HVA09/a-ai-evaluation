@@ -373,7 +373,10 @@ def serve_dashboard(
         )
     else:
         api_token = load_api_token()
-        audit_file = os.environ.get(AUDIT_FILE_ENV, ".a-eval/security-audit.jsonl")\n        handler = make_dashboard_handler(\n            registry_dir, experiment_store, api_token=api_token, audit_file=audit_file\n        )
+        audit_file = os.environ.get(AUDIT_FILE_ENV, ".a-eval/security-audit.jsonl")
+        handler = make_dashboard_handler(
+            registry_dir, experiment_store, api_token=api_token, audit_file=audit_file
+        )
     server = ThreadingHTTPServer((host, port), handler)
     try:
         print(f"Dashboard API listening on http://{host}:{server.server_port}")
