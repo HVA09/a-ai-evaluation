@@ -80,9 +80,14 @@ def detect_regressions(
     pass_rate_drop = baseline_pass_rate - candidate_pass_rate
     mean_score_drop = baseline_mean_score - candidate_mean_score
     latency_increase_ratio = (
-        (candidate_mean_latency / baseline_mean_latency - 1.0)
+        candidate_mean_latency / baseline_mean_latency - 1.0
         if baseline_mean_latency > 0
-        else (0.0 if candidate_mean_latency == 0 else math.inf)
+        else (0.0 if candidate_mean_latency == 0 else None)
+    )
+    latency_regressed = (
+        candidate_mean_latency > 0
+        if baseline_mean_latency == 0
+        else latency_increase_ratio > latency_threshold
     )
     summary = {
         "case_count": count,
@@ -101,7 +106,7 @@ def detect_regressions(
         aggregate_regressions.append("pass_rate_drop")
     if mean_score_drop > score_threshold:
         aggregate_regressions.append("mean_score_drop")
-    if latency_increase_ratio > latency_threshold:
+    if latency_regressed:
         aggregate_regressions.append("mean_latency_increase")
 
     return {
