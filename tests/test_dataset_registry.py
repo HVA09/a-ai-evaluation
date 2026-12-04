@@ -83,3 +83,17 @@ def test_registry_reports_missing_versions_and_empty_store(tmp_path):
     assert list_registered_datasets(store) == []
     with pytest.raises(FileNotFoundError, match="not found"):
         load_registered_dataset("support", "1.0", store)
+
+
+def test_registry_rejects_duplicate_json_keys(tmp_path):
+    store = tmp_path / "registry"
+    register_dataset(_snapshot("1.0"), store)
+    path = store / "support" / "1.0.json"
+    original = path.read_text(encoding="utf-8")
+    path.write_text(original.replace(
+        '"registry_schema_version": "1.0",',
+        '"registry_schema_version": "1.0", "registry_schema_version": "1.0",',
+    ), encoding="utf-8")
+
+    with pytest.raises(ValueError, match="duplicate JSON object key"):
+        load_registered_dataset("support", "1.0", store)
