@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from a_ai_evaluation import api_keys, sessions
+from a_ai_evaluation import api_keys, sessions as sessions_module
 from a_ai_evaluation.api_keys import create_api_key, revoke_api_key, set_api_key_role
 from a_ai_evaluation.audit import append_audit_event, read_audit_events, verify_audit_log
 from a_ai_evaluation.sessions import create_session, revoke_session
@@ -131,7 +131,7 @@ def test_session_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypat
     def fail_audit(*_args, **_kwargs):
         raise RuntimeError("audit unavailable")
 
-    monkeypatch.setattr(sessions, "append_audit_event", fail_audit)
+    monkeypatch.setattr(sessions_module, "append_audit_event", fail_audit)
     with pytest.raises(RuntimeError, match="audit unavailable"):
         revoke_session(sessions, session["session_id"], audit_path=tmp_path / "audit.jsonl")
     assert sessions.read_text() == original
