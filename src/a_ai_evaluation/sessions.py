@@ -12,7 +12,8 @@ import threading
 import time
 from pathlib import Path
 
-from .api_keys import identify_api_key, list_api_keys\nfrom .audit import append_audit_event
+from .api_keys import identify_api_key, list_api_keys
+from .audit import append_audit_event
 
 _LOCK = threading.RLock()
 SCHEMA_VERSION = "1.0"
@@ -111,6 +112,10 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
         }
         data["sessions"].append(record)
         _write(target, data)
+        if audit_path is not None:
+            append_audit_event(audit_path, "session.created", actor="local_cli",
+                               details={"session_id": session_id, "key_id": identity["key_id"],
+                                        "expires_at": timestamp + ttl_seconds})
     return {
         "session_id": session_id, "secret": secret, "key_id": identity["key_id"],
         "scopes": identity["scopes"], "created_at": timestamp,
@@ -153,4 +158,8 @@ def revoke_session(path: str | Path, session_id: str, *,\n                   aud
             raise KeyError("unknown session ID")
         matches[0]["revoked"] = True
         _write(path, data)
-        return {key: value for key, value in matches[0].items() if key != "token_sha256"}
+        safe_record = {key: value for key, value in matches[0].items() if key != "token_sha256"}
+        if audit_path is not None:
+            append_audit_event(audit_path, "session.revoked", actor="local_cli",
+                               details={"session_id": session_id, "key_id": safe_record["key_id"]})
+        return safe_record
