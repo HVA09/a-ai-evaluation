@@ -12,7 +12,7 @@ import secrets
 import tempfile
 import threading
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 SCOPES = frozenset({
@@ -100,7 +100,7 @@ def create_api_key(path: str | Path, name: str, scopes=None) -> dict:
         record = {
             "key_id": key_id, "name": name.strip(), "token_sha256": _digest(secret),
             "scopes": sorted(selected), "revoked": False,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
         }
         data["keys"].append(record)
         _write(target, data, create=not target.exists())
