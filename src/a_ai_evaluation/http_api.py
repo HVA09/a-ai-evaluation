@@ -9,7 +9,8 @@ import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Mapping
+from collections.abc import Mapping
+from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 from .dashboard import (
@@ -97,9 +98,12 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
-        if parsed.path != "/healthz" and parsed.path.startswith("/api/v1/"):
-            if not self._require_authorization():
-                return
+        if (
+            parsed.path != "/healthz"
+            and parsed.path.startswith("/api/v1/")
+            and not self._require_authorization()
+        ):
+            return
         query = parse_qs(parsed.query, keep_blank_values=True)
         try:
             if parsed.path == "/healthz":
