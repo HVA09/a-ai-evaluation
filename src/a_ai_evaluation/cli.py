@@ -29,6 +29,7 @@ from .experiments import (
     save_experiment,
 )
 from .rbac import ROLES
+from .security_monitor import evaluate_security_alerts
 from .sessions import create_session, list_sessions, revoke_session
 
 
@@ -113,6 +114,16 @@ def build_parser() -> argparse.ArgumentParser:
     audit_list = audit_subcommands.add_parser("list", help="show verified audit events")
     audit_list.add_argument("--limit", type=int, default=100, help="maximum newest events to show")
 
+    alerts = commands.add_parser("alerts", help="evaluate security alerts from the verified audit trail")
+    alerts.add_argument("--store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")),
+                        help="security audit log path")
+    alerts.add_argument("--window-seconds", type=float, default=600,
+                        help="trailing evaluation window (default: 600)")
+    alerts.add_argument("--failed-auth-threshold", type=int, default=5,
+                        help="failed authentication events per actor before alerting")
+    alerts.add_argument("--forbidden-threshold", type=int, default=5,
+                        help="permission denials per actor before alerting")
+
     session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
     session_commands.add_argument("--store", type=Path, default=Path(".a-eval/sessions.json"),
                                   help="session store path")
@@ -157,7 +168,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit"}
+    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit", "alerts"}
     if raw_args and raw_args[0] not in commands | {"-h", "--help"}:
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -184,6 +195,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _json_print(read_audit_events(args.store)[-args.limit:])
         except (RuntimeError, OSError, ValueError) as exc:
             parser.error(f"cannot inspect security audit log: {exc}")
+        return 0
+
+    if args.command == "alerts":
+        try:
+            _json_print(evaluate_security_alerts(
+                args.store,
+                window_seconds=args.window_seconds,
+                failed_auth_threshold=args.failed_auth_threshold,
+                forbidden_threshold=args.forbidden_threshold,
+            ))
+        except (RuntimeError, OSError, TypeError, ValueError) as exc:
+            parser.error(f"cannot evaluate security alerts: {exc}")
         return 0
 
     if args.command == "dashboard-keys":
