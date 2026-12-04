@@ -9,6 +9,12 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from .dataset import load_dataset
+from .dataset_registry import (
+    diff_registered_datasets,
+    list_registered_datasets,
+    load_registered_dataset,
+    register_dataset,
+)
 from .experiments import (
     compare_experiments,
     export_experiments,
@@ -56,6 +62,25 @@ def build_parser() -> argparse.ArgumentParser:
         description="Validate datasets and inspect saved AI evaluation experiments.",
     )
     commands = parser.add_subparsers(dest="command")
+
+    datasets = commands.add_parser("datasets", help="manage immutable registered dataset versions")
+    datasets.add_argument(
+        "--store",
+        type=Path,
+        default=Path(".a-eval/datasets"),
+        help="dataset registry directory (default: .a-eval/datasets)",
+    )
+    dataset_commands = datasets.add_subparsers(dest="dataset_command", required=True)
+    dataset_commands.add_parser("list", help="list registered dataset versions")
+    dataset_save = dataset_commands.add_parser("register", help="register a new immutable dataset version")
+    dataset_save.add_argument("dataset", type=Path, help="versioned dataset JSON file")
+    dataset_show = dataset_commands.add_parser("show", help="show a registered dataset version")
+    dataset_show.add_argument("dataset_id")
+    dataset_show.add_argument("version")
+    dataset_diff = dataset_commands.add_parser("diff", help="compare two registered versions")
+    dataset_diff.add_argument("dataset_id")
+    dataset_diff.add_argument("before_version")
+    dataset_diff.add_argument("after_version")
 
     validate = commands.add_parser("validate", help="validate a JSON dataset")
     validate.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -105,7 +130,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    if raw_args and raw_args[0] not in {"validate", "experiments", "-h", "--help"}:
+    if raw_args and raw_args[0] not in {"validate", "datasets", "experiments", "-h", "--help"}:
         # Backward compatibility: a-eval path/to/dataset.json
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -123,6 +148,38 @@ def main(argv: Sequence[str] | None = None) -> int:
     if args.command == "validate":
         count = validate_dataset(args.dataset)
         print(f"Valid dataset: {count} case(s)")
+        return 0
+
+    if args.command == "datasets":
+        try:
+            if args.dataset_command == "register":
+                result = register_dataset(load_dataset(args.dataset), args.store)
+                _json_print(result)
+            elif args.dataset_command == "list":
+                _json_print(list_registered_datasets(args.store))
+            elif args.dataset_command == "show":
+                snapshot = load_registered_dataset(args.dataset_id, args.version, args.store)
+                _json_print({
+                    **snapshot.metadata(),
+                    "cases": [
+                        {
+                            "case_id": case.case_id,
+                            "prompt": case.prompt,
+                            "expected": case.expected,
+                            "tags": list(case.tags),
+                            "metadata": case.metadata,
+                        }
+                        for case in snapshot.cases
+                    ],
+                })
+            elif args.dataset_command == "diff":
+                _json_print(
+                    diff_registered_datasets(
+                        args.dataset_id, args.before_version, args.after_version, args.store
+                    )
+                )
+        except (TypeError, ValueError, FileExistsError, FileNotFoundError, NotADirectoryError, OSError) as exc:
+            parser.error(f"cannot manage dataset registry: {exc}")
         return 0
 
     if args.experiment_command == "save":
