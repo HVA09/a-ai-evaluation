@@ -14,6 +14,7 @@ from a_ai_evaluation.api_keys import (
 )
 from a_ai_evaluation.http_api import make_dashboard_handler
 
+
 def test_api_key_store_hashes_secrets_and_lists_metadata(tmp_path):
     path = tmp_path / "keys.json"
     created = create_api_key(path, "reporting-app", ["overview:read"])
