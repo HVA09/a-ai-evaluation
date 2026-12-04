@@ -1,8 +1,7 @@
 import json
 
 from a_ai_evaluation.cli import main
-from a_ai_evaluation.experiments import load_experiment
-from a_ai_evaluation.experiments import save_experiment
+from a_ai_evaluation.experiments import load_experiment, save_experiment
 
 
 def _report(model, latency, pass_rate=1.0):
@@ -197,8 +196,9 @@ def test_experiments_export_and_import_cli(tmp_path, capsys):
 
 
 def test_experiments_import_cli_reports_existing_id(tmp_path, capsys):
-    from a_ai_evaluation.experiments import export_experiments
     import pytest
+
+    from a_ai_evaluation.experiments import export_experiments
 
     source = tmp_path / "source"
     target = tmp_path / "target"
