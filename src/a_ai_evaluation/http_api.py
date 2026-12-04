@@ -45,7 +45,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             raise ValueError(f"query parameter '{key}' must be supplied exactly once")
         return values[0] if values else None
 
-    def do_GET(self) -> None:  # noqa: N802
+    def do_GET(self) -> None:
         parsed = urlsplit(self.path)
         query = parse_qs(parsed.query, keep_blank_values=True)
         try:
@@ -107,7 +107,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 },
             )
 
-    def do_POST(self) -> None:  # noqa: N802
+    def do_POST(self) -> None:
         self._send_json(
             HTTPStatus.METHOD_NOT_ALLOWED,
             {"error": "method_not_allowed", "message": "dashboard API is read-only"},
