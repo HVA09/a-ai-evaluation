@@ -1,13 +1,15 @@
-"""Read-only local HTTP API for dashboard queries."""
+"""Read-only local HTTP API for dashboard queries with bearer authentication."""
 
 from __future__ import annotations
 
+import hmac
 import ipaddress
 import json
+import os
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Mapping
 from urllib.parse import parse_qs, urlsplit
 
 from .dashboard import (
@@ -19,12 +21,41 @@ from .dashboard import (
     dashboard_regression,
 )
 
+TOKEN_ENV = "A_EVAL_API_TOKEN"
+TOKEN_FILE_ENV = "A_EVAL_API_TOKEN_FILE"
+MIN_TOKEN_LENGTH = 32
+
+
+def load_api_token(environ: Mapping[str, str] | None = None) -> str:
+    """Load a strong bearer token from the environment or a local secret file."""
+    values = os.environ if environ is None else environ
+    raw_token = values.get(TOKEN_ENV)
+    token_file = values.get(TOKEN_FILE_ENV)
+    if raw_token and token_file:
+        raise RuntimeError(f"configure only one of {TOKEN_ENV} or {TOKEN_FILE_ENV}")
+    if token_file:
+        try:
+            raw_token = Path(token_file).expanduser().read_text(encoding="utf-8")
+        except OSError:
+            raise RuntimeError(
+                f"cannot read the API token file configured by {TOKEN_FILE_ENV}"
+            ) from None
+    if raw_token is None or not raw_token.strip():
+        raise RuntimeError(f"dashboard API requires {TOKEN_ENV} or {TOKEN_FILE_ENV}")
+    token = raw_token.strip()
+    if len(token) < MIN_TOKEN_LENGTH:
+        raise RuntimeError(
+            f"dashboard API token must contain at least {MIN_TOKEN_LENGTH} characters"
+        )
+    return token
+
 
 class DashboardRequestHandler(BaseHTTPRequestHandler):
-    """HTTP handler; configure storage paths through a bound subclass."""
+    """HTTP handler; configure storage paths and token through a bound subclass."""
 
     registry_dir: str | Path = ".a-eval/datasets"
     experiment_store: str | Path = ".a-eval/experiments"
+    api_token: str
     server_version = "a-ai-evaluation-dashboard/1.0"
 
     def _send_json(self, status: HTTPStatus, payload: Any) -> None:
@@ -38,6 +69,25 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _authorized(self) -> bool:
+        header = self.headers.get("Authorization", "")
+        scheme, separator, supplied = header.partition(" ")
+        return (
+            bool(separator)
+            and scheme.lower() == "bearer"
+            and bool(supplied)
+            and hmac.compare_digest(supplied, self.api_token)
+        )
+
+    def _require_authorization(self) -> bool:
+        if self._authorized():
+            return True
+        self._send_json(
+            HTTPStatus.UNAUTHORIZED,
+            {"error": "unauthorized", "message": "valid bearer token required"},
+        )
+        return False
+
     @staticmethod
     def _one(query: dict[str, list[str]], key: str, *, required: bool = True) -> str | None:
         values = query.get(key, [])
@@ -47,6 +97,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         parsed = urlsplit(self.path)
+        if parsed.path != "/healthz" and parsed.path.startswith("/api/v1/"):
+            if not self._require_authorization():
+                return
         query = parse_qs(parsed.query, keep_blank_values=True)
         try:
             if parsed.path == "/healthz":
@@ -108,6 +161,9 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
             )
 
     def do_POST(self) -> None:
+        parsed = urlsplit(self.path)
+        if parsed.path.startswith("/api/v1/") and not self._require_authorization():
+            return
         self._send_json(
             HTTPStatus.METHOD_NOT_ALLOWED,
             {"error": "method_not_allowed", "message": "dashboard API is read-only"},
@@ -121,14 +177,19 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
 def make_dashboard_handler(
     registry_dir: str | Path = ".a-eval/datasets",
     experiment_store: str | Path = ".a-eval/experiments",
+    *,
+    api_token: str,
 ) -> type[DashboardRequestHandler]:
-    """Create a handler bound to explicit local storage directories."""
+    """Create a handler bound to explicit local storage directories and a token."""
+    if not isinstance(api_token, str) or len(api_token) < MIN_TOKEN_LENGTH:
+        raise ValueError(f"api_token must contain at least {MIN_TOKEN_LENGTH} characters")
     return type(
         "ConfiguredDashboardRequestHandler",
         (DashboardRequestHandler,),
         {
             "registry_dir": Path(registry_dir),
             "experiment_store": Path(experiment_store),
+            "api_token": api_token,
         },
     )
 
@@ -140,7 +201,7 @@ def serve_dashboard(
     host: str = "127.0.0.1",
     port: int = 8765,
 ) -> None:
-    """Serve the read-only dashboard API; loopback binding is the safe default."""
+    """Serve the authenticated read-only API on a loopback interface only."""
     if not isinstance(port, int) or isinstance(port, bool) or not 0 <= port <= 65535:
         raise ValueError("port must be an integer between 0 and 65535")
     if host != "localhost":
@@ -150,8 +211,10 @@ def serve_dashboard(
             raise ValueError("dashboard API must bind to a loopback address") from exc
         if not loopback:
             raise ValueError("dashboard API must bind to a loopback address")
+    api_token = load_api_token()
     server = ThreadingHTTPServer(
-        (host, port), make_dashboard_handler(registry_dir, experiment_store)
+        (host, port),
+        make_dashboard_handler(registry_dir, experiment_store, api_token=api_token),
     )
     try:
         print(f"Dashboard API listening on http://{host}:{server.server_port}")
