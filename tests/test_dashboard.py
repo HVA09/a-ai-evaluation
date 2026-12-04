@@ -1,6 +1,6 @@
 import pytest
 
-from a_ai_evaluation import DatasetSnapshot, EvaluationCase, ModelResponse, register_dataset, run_registered_benchmark
+from a_ai_evaluation import (\n    DatasetSnapshot,\n    EvaluationCase,\n    ModelResponse,\n    register_dataset,\n    run_registered_benchmark,\n)
 from a_ai_evaluation.dashboard import (
     dashboard_compare,
     dashboard_datasets,
