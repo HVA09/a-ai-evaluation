@@ -8,6 +8,7 @@ import sys
 from collections.abc import Sequence
 from pathlib import Path
 
+from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key
 from .dataset import load_dataset
 from .dataset_registry import (
     diff_registered_datasets,
@@ -98,6 +99,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="experiment store directory",
     )
 
+    key_commands = commands.add_parser("dashboard-keys", help="manage local dashboard API keys")
+    key_commands.add_argument("--store", type=Path, default=Path(".a-eval/api-keys.json"), help="API key store path")
+    key_subcommands = key_commands.add_subparsers(dest="key_command", required=True)
+    key_create = key_subcommands.add_parser("create", help="create a key and display its secret once")
+    key_create.add_argument("--name", required=True, help="application or integration label")
+    key_create.add_argument("--scopes", nargs="+", choices=sorted(SCOPES), default=sorted(SCOPES))
+    key_subcommands.add_parser("list", help="list key metadata without secrets")
+    key_revoke = key_subcommands.add_parser("revoke", help="revoke one key ID")
+    key_revoke.add_argument("key_id")
+
     validate = commands.add_parser("validate", help="validate a JSON dataset")
     validate.add_argument("dataset", type=Path, help="JSON dataset to validate")
 
@@ -146,7 +157,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    if raw_args and raw_args[0] not in {"validate", "datasets", "experiments", "dashboard", "-h", "--help"}:
+    if raw_args and raw_args[0] not in {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "-h", "--help"}:
         # Backward compatibility: a-eval path/to/dataset.json
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -160,6 +171,18 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.print_help()
         return 0
     args = parser.parse_args(raw_args)
+
+    if args.command == "dashboard-keys":
+        try:
+            if args.key_command == "create":
+                _json_print(create_api_key(args.store, args.name, args.scopes))
+            elif args.key_command == "list":
+                _json_print(list_api_keys(args.store) if args.store.exists() else [])
+            elif args.key_command == "revoke":
+                _json_print(revoke_api_key(args.store, args.key_id))
+        except (TypeError, ValueError, KeyError, RuntimeError, OSError, FileExistsError) as exc:
+            parser.error(f"cannot manage dashboard API keys: {exc}")
+        return 0
 
     if args.command == "dashboard":
         from .http_api import serve_dashboard
