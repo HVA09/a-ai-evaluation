@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -89,15 +90,15 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 HTTPStatus.BAD_REQUEST,
                 {"error": "invalid_request", "message": str(exc)},
             )
-        except FileNotFoundError as exc:
+        except FileNotFoundError:
             self._send_json(
                 HTTPStatus.NOT_FOUND,
-                {"error": "not_found", "message": str(exc)},
+                {"error": "not_found", "message": "requested record or local store was not found"},
             )
-        except (OSError, KeyError) as exc:
+        except (OSError, KeyError):
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"error": "storage_error", "message": str(exc)},
+                {"error": "storage_error", "message": "local dashboard data could not be read"},
             )
 
     def do_POST(self) -> None:  # noqa: N802
@@ -136,6 +137,13 @@ def serve_dashboard(
     """Serve the read-only dashboard API; loopback binding is the safe default."""
     if not isinstance(port, int) or isinstance(port, bool) or not 0 <= port <= 65535:
         raise ValueError("port must be an integer between 0 and 65535")
+    if host != "localhost":
+        try:
+            loopback = ipaddress.ip_address(host).is_loopback
+        except ValueError as exc:
+            raise ValueError("dashboard API must bind to a loopback address") from exc
+        if not loopback:
+            raise ValueError("dashboard API must bind to a loopback address")
     server = ThreadingHTTPServer(
         (host, port), make_dashboard_handler(registry_dir, experiment_store)
     )
