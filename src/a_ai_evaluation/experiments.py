@@ -397,7 +397,7 @@ def export_experiments(
         "exported_at": datetime.now(UTC).isoformat(),
         "experiments": records,
     }
-    payload = (json.dumps(bundle, indent=2, ensure_ascii=False, allow_nan=False) + "\\n").encode("utf-8")
+    payload = (json.dumps(bundle, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
     destination = Path(output_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary_path: Path | None = None
@@ -446,7 +446,7 @@ def import_experiments(
     try:
         for record in validated:
             destination = directory / f"{record['experiment_id']}.json"
-            payload = (json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\\n").encode("utf-8")
+            payload = (json.dumps(record, indent=2, ensure_ascii=False, allow_nan=False) + "\n").encode("utf-8")
             with tempfile.NamedTemporaryFile(
                 mode="wb", dir=directory, prefix=".experiment-import-", suffix=".tmp", delete=False
             ) as temporary:
