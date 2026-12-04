@@ -80,7 +80,8 @@ def test_ranking_excludes_incomplete_cost_and_renormalizes_weights(tmp_path):
     result = rank_experiments(["run-a", "run-b", "run-c"], tmp_path)
 
     assert result["criteria"] == ["quality", "speed"]
-    assert result["weights"] == {"quality": 0.625, "speed": 0.37499999999999994}
+    assert result["weights"]["quality"] == pytest.approx(0.625)
+    assert result["weights"]["speed"] == pytest.approx(0.375)
     assert result["cost_excluded_reason"] is not None
     assert result["ranking"][0]["experiment_id"] == "run-c"
 
