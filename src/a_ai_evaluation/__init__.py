@@ -10,6 +10,8 @@ from .dataset import (
 )
 from .experiments import (
     compare_experiments,
+    export_experiments,
+    import_experiments,
     list_experiments,
     load_experiment,
     rank_experiments,
@@ -29,6 +31,8 @@ __all__ = [
     "build_comparison_report",
     "compare_datasets",
     "compare_experiments",
+    "export_experiments",
+    "import_experiments",
     "dataset_fingerprint",
     "dataset_from_payload",
     "detect_regressions",
