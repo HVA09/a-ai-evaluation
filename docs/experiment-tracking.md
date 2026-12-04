@@ -129,3 +129,30 @@ experiment record. Its optional `--metadata` value must be a JSON object; when
 `--id` is omitted, a UUID-based ID is generated. Existing IDs are never overwritten.
 List output is concise; show, compare, and rank emit JSON for scripting and
 redirection. These commands do not invoke models or contact providers.
+
+
+## Export and import portable backups
+
+Export selected records into a versioned JSON bundle. Export files are created
+without replacing an existing file:
+
+```python
+from a_ai_evaluation import export_experiments, import_experiments
+
+export_experiments(
+    ["support-model-v1", "support-model-v2"],
+    ".a-eval/experiments",
+    "backups/support-runs.json",
+)
+imported_ids = import_experiments(
+    "backups/support-runs.json",
+    ".a-eval/restored-experiments",
+)
+```
+
+Bundles use `bundle_schema_version: "1.0"` and preserve original record IDs,
+timestamps, metadata, dataset provenance, and reports. Import validates the
+entire bundle before writing, rejects duplicate IDs and malformed/non-standard
+JSON, and never overwrites existing experiment files. If publishing any record
+fails, records created by that import attempt are rolled back. Keep backups in
+a separate trusted location; bundles may contain prompts and model outputs.
