@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
+from .api_keys import authenticate_api_key
 from .dashboard import (
     dashboard_compare,
     dashboard_datasets,
@@ -31,7 +32,6 @@ TOKEN_FILE_ENV = "A_EVAL_API_TOKEN_FILE"
 API_KEYS_FILE_ENV = "A_EVAL_API_KEYS_FILE"
 MIN_TOKEN_LENGTH = 32
 
-from .api_keys import authenticate_api_key
 
 DEFAULT_RATE_LIMIT = 60
 DEFAULT_RATE_WINDOW_SECONDS = 60.0
