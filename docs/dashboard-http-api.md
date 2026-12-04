@@ -59,12 +59,19 @@ keeps at most 1,024 client buckets, and drops expired buckets. Its counters
 reset when the process restarts; this is a lightweight local guard, not a
 distributed abuse-prevention service.
 
-Dashboard API responses generate structured INFO audit events through the
-Python logger named a_ai_evaluation.dashboard.audit. Each event records the
-HTTP method, route path (without query string), status code, and client IP.
-Authorization headers, tokens, query parameters, request bodies, and response
-bodies are never logged. An embedding application may configure standard
-Python logging for persistent retention; the API does not create log files.
+Dashboard API responses are appended to a local tamper-evident JSONL
+security audit trail. The default path is `.a-eval/security-audit.jsonl`;
+set `A_EVAL_AUDIT_LOG_FILE` to choose another destination. HTTP events record
+the method, route path (without query string), status code, and client IP.
+Authentication failures and rate-limited requests are included by status.
+Authorization headers, tokens, query parameters, request/response bodies, and
+secrets are never stored. The file uses a SHA-256 hash chain and owner-only
+permissions on POSIX systems. If the configured trail is unavailable or fails
+integrity verification, API responses fail closed with HTTP 503.
+
+Use `a-eval audit verify` and `a-eval audit list --limit 100` to inspect the
+verified trail. See [Security Audit Trail](dashboard-audit.md) for its event
+schema, integrity guarantees, and operational limitations.
 
 ## Endpoints
 
