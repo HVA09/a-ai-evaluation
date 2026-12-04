@@ -59,5 +59,10 @@ controlled retention system for multi-process or production deployments.
 When the HTTP server is configured with an audit destination, it fails closed
 with HTTP 503 if the audit file cannot be verified or written. This prevents
 serving dashboard API data while the configured security trail is unavailable.
+
+Local API-key and session create, revoke, and role-change operations also
+roll back their corresponding store update if appending the required audit
+event fails. This avoids reporting a failed CLI operation after silently
+committing an unaudited credential change.
 The legacy Python handler factory remains configurable; applications that
 construct handlers directly can pass audit_file explicitly.
