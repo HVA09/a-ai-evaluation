@@ -14,7 +14,15 @@ from a_ai_evaluation import (
     register_dataset,
     run_registered_benchmark,
 )
-from a_ai_evaluation.http_api import make_dashboard_handler, serve_dashboard
+from a_ai_evaluation.http_api import (
+    TOKEN_ENV,
+    TOKEN_FILE_ENV,
+    load_api_token,
+    make_dashboard_handler,
+    serve_dashboard,
+)
+
+TEST_TOKEN = "test-token-for-dashboard-api-that-is-long-enough"
 
 
 class FakeAdapter:
@@ -38,7 +46,8 @@ class FakeAdapter:
 @contextmanager
 def _api(registry, store):
     server = ThreadingHTTPServer(
-        ("127.0.0.1", 0), make_dashboard_handler(registry, store)
+        ("127.0.0.1", 0),
+        make_dashboard_handler(registry, store, api_token=TEST_TOKEN),
     )
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
@@ -80,9 +89,34 @@ def _seed(tmp_path):
     return registry, store
 
 
-def _get(base, path):
-    with urlopen(f"{base}{path}") as response:
+def _get(base, path, *, token=TEST_TOKEN):
+    headers = {"Authorization": f"Bearer {token}"} if token is not None else {}
+    request = Request(f"{base}{path}", headers=headers)
+    with urlopen(request) as response:
         return response.status, json.loads(response.read())
+
+
+def test_http_api_health_is_public_and_api_routes_require_bearer_token(tmp_path):
+    registry, store = _seed(tmp_path)
+    with _api(registry, store) as base:
+        status, health = _get(base, "/healthz", token=None)
+        assert status == 200
+        assert health == {"status": "ok", "api_version": "1"}
+
+        for token in (None, "wrong-token-value-that-is-also-long-enough"):
+            with pytest.raises(HTTPError) as denied:
+                _get(base, "/api/v1/overview", token=token)
+            assert denied.value.code == 401
+            payload = json.loads(denied.value.read())
+            assert payload == {
+                "error": "unauthorized",
+                "message": "valid bearer token required",
+            }
+            assert TEST_TOKEN not in json.dumps(payload)
+
+        status, overview = _get(base, "/api/v1/overview")
+        assert status == 200
+        assert overview["experiment_count"] == 2
 
 
 def test_http_api_serves_overview_dataset_and_experiment_lists(tmp_path):
@@ -129,15 +163,19 @@ def test_http_api_returns_safe_client_errors_and_is_read_only(tmp_path):
     registry, store = _seed(tmp_path)
     with _api(registry, store) as base:
         with pytest.raises(HTTPError) as missing:
-            urlopen(f"{base}/api/v1/compare?ids=baseline")
+            _get(base, "/api/v1/compare?ids=baseline")
         assert missing.value.code == 400
         assert json.loads(missing.value.read())["error"] == "invalid_request"
 
         with pytest.raises(HTTPError) as unknown:
-            urlopen(f"{base}/api/v1/unknown")
+            _get(base, "/api/v1/unknown")
         assert unknown.value.code == 404
 
-        request = Request(f"{base}/api/v1/overview", method="POST")
+        request = Request(
+            f"{base}/api/v1/overview",
+            headers={"Authorization": f"Bearer {TEST_TOKEN}"},
+            method="POST",
+        )
         with pytest.raises(HTTPError) as forbidden:
             urlopen(request)
         assert forbidden.value.code == 405
@@ -152,7 +190,9 @@ def test_http_api_supports_empty_workspace(tmp_path):
         assert overview["latest_experiment"] is None
 
 
-def test_dashboard_server_refuses_non_loopback_binding(tmp_path):
+def test_dashboard_server_refuses_non_loopback_binding(tmp_path, monkeypatch):
+    monkeypatch.delenv(TOKEN_ENV, raising=False)
+    monkeypatch.delenv(TOKEN_FILE_ENV, raising=False)
     with pytest.raises(ValueError, match="loopback"):
         serve_dashboard(
             tmp_path / "datasets",
@@ -160,3 +200,24 @@ def test_dashboard_server_refuses_non_loopback_binding(tmp_path):
             host="0.0.0.0",
             port=8765,
         )
+
+
+def test_load_api_token_accepts_environment_and_secret_file(tmp_path):
+    secret_file = tmp_path / "api-token"
+    secret_file.write_text(TEST_TOKEN, encoding="utf-8")
+    assert load_api_token({TOKEN_ENV: TEST_TOKEN}) == TEST_TOKEN
+    assert load_api_token({TOKEN_FILE_ENV: str(secret_file)}) == TEST_TOKEN
+
+
+@pytest.mark.parametrize(
+    "environment",
+    [
+        {},
+        {TOKEN_ENV: "short"},
+        {TOKEN_ENV: TEST_TOKEN, TOKEN_FILE_ENV: "also-configured"},
+        {TOKEN_FILE_ENV: "/definitely/missing/a-eval-token"},
+    ],
+)
+def test_load_api_token_rejects_missing_weak_or_ambiguous_configuration(environment):
+    with pytest.raises(RuntimeError):
+        load_api_token(environment)
