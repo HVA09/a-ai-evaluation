@@ -19,6 +19,15 @@ def _usage_summary(results: list[EvaluationResult], metric: str) -> dict[str, in
     }
 
 
+def _latency_percentile(results: list[EvaluationResult], percentile: int) -> float:
+    """Return nearest-rank percentile; empty input has no measured latency."""
+    if not results:
+        return 0.0
+    values = sorted(result.latency_ms for result in results)
+    rank = max(1, (percentile * len(values) + 99) // 100)
+    return values[rank - 1]
+
+
 def build_report(results: list[EvaluationResult]) -> dict[str, Any]:
     total = len(results)
     passed = sum(result.passed for result in results)
@@ -41,11 +50,64 @@ def build_report(results: list[EvaluationResult]) -> dict[str, Any]:
     }
 
 
+def build_comparison_report(
+    results_by_adapter: dict[str, list[EvaluationResult]],
+) -> dict[str, Any]:
+    """Build a side-by-side report, requiring identical case ordering per adapter."""
+    if not results_by_adapter:
+        raise ValueError("at least one adapter result set is required")
+
+    expected_case_ids: list[str] | None = None
+    reports: dict[str, dict[str, Any]] = {}
+    comparisons: list[dict[str, Any]] = []
+
+    for adapter, results in results_by_adapter.items():
+        if not isinstance(adapter, str) or not adapter.strip():
+            raise ValueError("adapter labels must be non-empty strings")
+        case_ids = [result.case_id for result in results]
+        if len(case_ids) != len(set(case_ids)):
+            raise ValueError(f"duplicate case IDs for adapter {adapter}")
+        if expected_case_ids is None:
+            expected_case_ids = case_ids
+        elif case_ids != expected_case_ids:
+            raise ValueError("all adapters must be evaluated on the same cases in the same order")
+
+        report = build_report(results)
+        summary = dict(report["summary"])
+        summary["latency_p50_ms"] = _latency_percentile(results, 50)
+        summary["latency_p95_ms"] = _latency_percentile(results, 95)
+        report["summary"] = summary
+        reports[adapter] = report
+        comparisons.append({"adapter": adapter, "summary": summary})
+
+    return {
+        "schema_version": "1.0",
+        "report_type": "benchmark_comparison",
+        "case_ids": expected_case_ids or [],
+        "comparisons": comparisons,
+        "reports": reports,
+    }
+
+
 def write_json_report(results: list[EvaluationResult], destination: str | Path) -> Path:
     path = Path(destination)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(build_report(results), indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def write_comparison_report(
+    results_by_adapter: dict[str, list[EvaluationResult]],
+    destination: str | Path,
+) -> Path:
+    path = Path(destination)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(build_comparison_report(results_by_adapter), indent=2, ensure_ascii=False)
+        + "\n",
         encoding="utf-8",
     )
     return path
