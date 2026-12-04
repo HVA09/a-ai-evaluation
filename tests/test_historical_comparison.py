@@ -1,20 +1,20 @@
 import pytest
 
-from a_ai_evaluation.experiments import compare_experiments, save_experiment
+from a_ai_evaluation.experiments import compare_experiments, rank_experiments, save_experiment
 
 
-def _report(model="model-v1", fingerprint="same-dataset"):
+def _report(model="model-v1", fingerprint="same-dataset", *, pass_rate=1.0, latency=15.0, cost=None):
     return {
         "schema_version": "1.0",
         "summary": {
             "total": 2,
             "passed": 2,
-            "pass_rate": 1.0,
+            "pass_rate": pass_rate,
             "mean_score": 0.9,
-            "mean_latency_ms": 15.0,
+            "mean_latency_ms": latency,
             "input_tokens_total": None,
             "output_tokens_total": None,
-            "estimated_cost_total": None,
+            "estimated_cost_total": cost,
         },
         "results": [
             {"case_id": "a", "provider": "test-provider", "model": model,
@@ -60,3 +60,51 @@ def test_historical_comparison_rejects_duplicate_and_multi_model_runs(tmp_path):
     save_experiment(multi_model, tmp_path, experiment_id="run-multi")
     with pytest.raises(ValueError, match="exactly one model"):
         compare_experiments(["run-a", "run-multi"], tmp_path)
+
+
+
+def test_ranking_excludes_incomplete_cost_and_renormalizes_weights(tmp_path):
+    save_experiment(
+        _report("model-a", pass_rate=0.8, latency=20.0, cost=0.02),
+        tmp_path, experiment_id="run-a",
+    )
+    save_experiment(
+        _report("model-b", pass_rate=0.9, latency=30.0, cost=None),
+        tmp_path, experiment_id="run-b",
+    )
+    save_experiment(
+        _report("model-c", pass_rate=1.0, latency=10.0, cost=0.01),
+        tmp_path, experiment_id="run-c",
+    )
+
+    result = rank_experiments(["run-a", "run-b", "run-c"], tmp_path)
+
+    assert result["criteria"] == ["quality", "speed"]
+    assert result["weights"] == {"quality": 0.625, "speed": 0.37499999999999994}
+    assert result["cost_excluded_reason"] is not None
+    assert result["ranking"][0]["experiment_id"] == "run-c"
+
+
+def test_ranking_uses_cost_when_every_experiment_has_it(tmp_path):
+    save_experiment(
+        _report("model-a", pass_rate=0.9, latency=20.0, cost=0.03),
+        tmp_path, experiment_id="run-a",
+    )
+    save_experiment(
+        _report("model-b", pass_rate=0.9, latency=20.0, cost=0.01),
+        tmp_path, experiment_id="run-b",
+    )
+
+    result = rank_experiments(["run-a", "run-b"], tmp_path)
+
+    assert result["criteria"] == ["quality", "speed", "cost"]
+    assert result["ranking"][0]["experiment_id"] == "run-b"
+    assert result["ranking"][0]["components"]["cost"] == 1.0
+
+
+def test_ranking_rejects_invalid_weights(tmp_path):
+    save_experiment(_report(), tmp_path, experiment_id="run-a")
+    save_experiment(_report("model-b"), tmp_path, experiment_id="run-b")
+
+    with pytest.raises(ValueError, match="weight"):
+        rank_experiments(["run-a", "run-b"], tmp_path, weights={"quality": -1})
