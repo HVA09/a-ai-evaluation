@@ -36,6 +36,9 @@ def build_report(results: list[EvaluationResult]) -> dict[str, Any]:
         "passed": passed,
         "failed": total - passed,
         "pass_rate": passed / total if total else 0.0,
+        "mean_score": (
+            sum(result.score for result in results) / total if total else 0.0
+        ),
         "mean_latency_ms": (
             sum(result.latency_ms for result in results) / total if total else 0.0
         ),
@@ -60,6 +63,7 @@ def build_comparison_report(
     expected_case_ids: list[str] | None = None
     reports: dict[str, dict[str, Any]] = {}
     comparisons: list[dict[str, Any]] = []
+    results_by_case: dict[str, dict[str, dict[str, Any]]] = {}
 
     for adapter, results in results_by_adapter.items():
         if not isinstance(adapter, str) or not adapter.strip():
@@ -79,12 +83,24 @@ def build_comparison_report(
         report["summary"] = summary
         reports[adapter] = report
         comparisons.append({"adapter": adapter, "summary": summary})
+        for result in results:
+            results_by_case.setdefault(result.case_id, {})[adapter] = {
+                "passed": result.passed,
+                "score": result.score,
+                "latency_ms": result.latency_ms,
+                "error": result.error,
+            }
 
+    case_comparisons = [
+        {"case_id": case_id, "adapters": results_by_case[case_id]}
+        for case_id in (expected_case_ids or [])
+    ]
     return {
         "schema_version": "1.0",
         "report_type": "benchmark_comparison",
         "case_ids": expected_case_ids or [],
         "comparisons": comparisons,
+        "case_comparisons": case_comparisons,
         "reports": reports,
     }
 
