@@ -129,3 +129,80 @@ def list_experiments(store_dir: str | Path) -> list[dict[str, Any]]:
         key=lambda item: (item.get("created_at", ""), item["experiment_id"]),
         reverse=True,
     )
+
+
+def compare_experiments(
+    experiment_ids: list[str],
+    store_dir: str | Path,
+) -> dict[str, Any]:
+    """Compare saved single-model runs on the same dataset content.
+
+    Results remain in caller-supplied order; this function does not create a
+    composite ranking or infer missing token/cost measurements.
+    """
+    if not isinstance(experiment_ids, list) or len(experiment_ids) < 2:
+        raise ValueError("at least two experiment IDs are required")
+    identifiers = [_validate_id(item) for item in experiment_ids]
+    if len(identifiers) != len(set(identifiers)):
+        raise ValueError("experiment IDs must be unique")
+
+    records = [load_experiment(item, store_dir) for item in identifiers]
+    dataset_records = [record.get("dataset") for record in records]
+    if any(not isinstance(dataset, dict) for dataset in dataset_records):
+        raise ValueError("all experiments must include dataset provenance")
+    fingerprints = [dataset.get("fingerprint") for dataset in dataset_records]
+    if any(not isinstance(value, str) or not value for value in fingerprints):
+        raise ValueError("all experiments must include a dataset fingerprint")
+    if len(set(fingerprints)) != 1:
+        raise ValueError("experiments must use identical dataset content")
+
+    comparisons = []
+    for record in records:
+        report = record["report"]
+        summary = report.get("summary")
+        results = report.get("results")
+        if not isinstance(summary, dict) or not isinstance(results, list) or not results:
+            raise ValueError("each experiment must contain a non-empty single-model report")
+        identities = {
+            (item.get("provider"), item.get("model"))
+            for item in results
+            if isinstance(item, dict)
+        }
+        if len(identities) != 1 or len(identities) == 0 or any(
+            not isinstance(provider, str) or not isinstance(model, str)
+            for provider, model in identities
+        ):
+            raise ValueError("each experiment must contain results for exactly one model")
+        latencies = []
+        for item in results:
+            if not isinstance(item, dict) or not isinstance(item.get("latency_ms"), (int, float)):
+                raise ValueError("experiment results must include numeric latency_ms values")
+            latencies.append(item["latency_ms"])
+        ordered = sorted(latencies)
+        p50_rank = max(1, (50 * len(ordered) + 99) // 100)
+        p95_rank = max(1, (95 * len(ordered) + 99) // 100)
+        provider, model = next(iter(identities))
+        comparisons.append({
+            "experiment_id": record["experiment_id"],
+            "created_at": record["created_at"],
+            "provider": provider,
+            "model": model,
+            "summary": {
+                "total": summary.get("total"),
+                "passed": summary.get("passed"),
+                "pass_rate": summary.get("pass_rate"),
+                "mean_score": summary.get("mean_score"),
+                "mean_latency_ms": summary.get("mean_latency_ms"),
+                "latency_p50_ms": ordered[p50_rank - 1],
+                "latency_p95_ms": ordered[p95_rank - 1],
+                "input_tokens_total": summary.get("input_tokens_total"),
+                "output_tokens_total": summary.get("output_tokens_total"),
+                "estimated_cost_total": summary.get("estimated_cost_total"),
+            },
+        })
+    return {
+        "schema_version": "1.0",
+        "report_type": "historical_experiment_comparison",
+        "dataset": dataset_records[0],
+        "comparisons": comparisons,
+    }
