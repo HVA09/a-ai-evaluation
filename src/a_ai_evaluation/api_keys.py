@@ -1,7 +1,4 @@
-"""Local multi-key authentication store for the dashboard API.
-
-Only SHA-256 digests of high-entropy random bearer secrets are persisted.
-"""
+"""Local multi-key authentication store for the dashboard API."""
 from __future__ import annotations
 
 import hashlib
@@ -15,6 +12,7 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
+from .audit import append_audit_event
 from .rbac import READ_SCOPES, ROLES, SCOPES, role_for_scopes, role_scopes, validate_role_scopes
 
 SCHEMA_VERSION = "1.0"
@@ -39,21 +37,20 @@ def _read(path: str | Path) -> dict:
     seen = set()
     for item in data["keys"]:
         if not isinstance(item, dict):
-            raise TypeError("invalid API key record")
+            raise RuntimeError("invalid API key record")
         fields = {"key_id", "name", "token_sha256", "scopes", "revoked", "created_at"}
         if set(item) not in (fields, fields | {"role"}):
             raise RuntimeError("invalid API key record")
         key_id, name, digest, scopes, revoked = (item["key_id"], item["name"], item["token_sha256"], item["scopes"], item["revoked"])
         role = item.get("role", "custom")
-        if (not isinstance(key_id, str) or not key_id or key_id in seen or
-            not isinstance(name, str) or not name.strip() or
-            not isinstance(digest, str) or len(digest) != 64 or
-            any(ch not in "0123456789abcdef" for ch in digest) or
-            not isinstance(scopes, list) or not scopes or
-            any(not isinstance(scope, str) or scope not in SCOPES for scope in scopes) or
-            len(scopes) != len(set(scopes)) or
-            not isinstance(role, str) or
-            not isinstance(revoked, bool) or not isinstance(item["created_at"], str)):
+        if (not isinstance(key_id, str) or not key_id or key_id in seen
+            or not isinstance(name, str) or not name.strip()
+            or not isinstance(digest, str) or len(digest) != 64
+            or any(ch not in "0123456789abcdef" for ch in digest)
+            or not isinstance(scopes, list) or not scopes
+            or any(not isinstance(scope, str) or scope not in SCOPES for scope in scopes)
+            or len(scopes) != len(set(scopes)) or not isinstance(role, str)
+            or not isinstance(revoked, bool) or not isinstance(item["created_at"], str)):
             raise RuntimeError("invalid API key record")
         try:
             validate_role_scopes(role, scopes)
@@ -91,7 +88,8 @@ def _write(path: str | Path, data: dict, *, create: bool = False) -> None:
             pass
 
 
-def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None = None) -> dict:
+def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None = None,
+                   audit_path: str | Path | None = None) -> dict:
     """Create a key; its generated secret is shown once and never persisted."""
     if not isinstance(name, str) or not name.strip() or len(name) > 100:
         raise ValueError("key name must contain 1 to 100 characters")
@@ -109,10 +107,7 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
     secret = "aeval_" + secrets.token_urlsafe(36)
     target = Path(path).expanduser()
     with _LOCK:
-        if target.exists():
-            data = _read(target)
-        else:
-            data = {"schema_version": SCHEMA_VERSION, "keys": []}
+        data = _read(target) if target.exists() else {"schema_version": SCHEMA_VERSION, "keys": []}
         key_id = uuid.uuid4().hex[:16]
         record = {
             "key_id": key_id, "name": name.strip(), "token_sha256": _digest(secret),
@@ -121,6 +116,10 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
         }
         data["keys"].append(record)
         _write(target, data, create=not target.exists())
+        if audit_path is not None:
+            append_audit_event(audit_path, "api_key.created", actor="local_cli",
+                               details={"key_id": key_id, "name": name.strip(), "role": role,
+                                        "scopes": sorted(selected)})
     return {"key_id": key_id, "name": name.strip(), "secret": secret, "role": role, "scopes": sorted(selected)}
 
 
@@ -130,7 +129,7 @@ def list_api_keys(path: str | Path) -> list[dict]:
     return [{key: value for key, value in item.items() if key != "token_sha256"} for item in data["keys"]]
 
 
-def revoke_api_key(path: str | Path, key_id: str) -> dict:
+def revoke_api_key(path: str | Path, key_id: str, *, audit_path: str | Path | None = None) -> dict:
     if not isinstance(key_id, str) or not key_id:
         raise ValueError("key_id is required")
     with _LOCK:
@@ -140,10 +139,15 @@ def revoke_api_key(path: str | Path, key_id: str) -> dict:
             raise KeyError("unknown API key ID")
         matches[0]["revoked"] = True
         _write(path, data)
-        return {key: value for key, value in matches[0].items() if key != "token_sha256"}
+        safe_record = {key: value for key, value in matches[0].items() if key != "token_sha256"}
+        if audit_path is not None:
+            append_audit_event(audit_path, "api_key.revoked", actor="local_cli",
+                               details={"key_id": key_id, "role": safe_record.get("role")})
+        return safe_record
 
 
-def set_api_key_role(path: str | Path, key_id: str, role: str) -> dict:
+def set_api_key_role(path: str | Path, key_id: str, role: str,
+                     *, audit_path: str | Path | None = None) -> dict:
     """Replace a key's built-in role; existing sessions fail closed on scope mismatch."""
     if role not in ROLES:
         raise ValueError("role must be one of: admin, evaluator, viewer")
@@ -155,10 +159,15 @@ def set_api_key_role(path: str | Path, key_id: str, role: str) -> dict:
         if not matches:
             raise KeyError("unknown API key ID")
         record = matches[0]
+        old_role = record.get("role", "custom")
         record["role"] = role
         record["scopes"] = role_scopes(role)
         _write(path, data)
-        return {key: value for key, value in record.items() if key != "token_sha256"}
+        safe_record = {key: value for key, value in record.items() if key != "token_sha256"}
+        if audit_path is not None:
+            append_audit_event(audit_path, "api_key.role_changed", actor="local_cli",
+                               details={"key_id": key_id, "old_role": old_role, "new_role": role})
+        return safe_record
 
 
 def authenticate_api_key(path: str | Path, supplied: str) -> list[str] | None:
