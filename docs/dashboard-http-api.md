@@ -49,6 +49,23 @@ Do not put tokens in query strings. Missing or invalid credentials receive
 HTTP 401 with a generic response; token values are never returned in errors
 or written to request logs. Token comparison uses a constant-time comparison.
 
+## Rate limiting and audit events
+
+The server applies a per-client-IP in-memory fixed-window limit to all
+/api/v1/* requests, including requests with missing or invalid credentials.
+The default is 60 requests per client per 60-second window. Requests over the
+limit receive HTTP 429 and a Retry-After header. The limiter is thread-safe,
+keeps at most 1,024 client buckets, and drops expired buckets. Its counters
+reset when the process restarts; this is a lightweight local guard, not a
+distributed abuse-prevention service.
+
+Dashboard API responses generate structured INFO audit events through the
+Python logger named a_ai_evaluation.dashboard.audit. Each event records the
+HTTP method, route path (without query string), status code, and client IP.
+Authorization headers, tokens, query parameters, request bodies, and response
+bodies are never logged. An embedding application may configure standard
+Python logging for persistent retention; the API does not create log files.
+
 ## Endpoints
 
 All endpoints are read-only and return JSON. Responses include
