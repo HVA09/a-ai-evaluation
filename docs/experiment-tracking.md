@@ -119,6 +119,10 @@ a-eval experiments --store ./my-runs show run-id
 a-eval experiments --store ./my-runs compare run-a run-b
 a-eval experiments --store ./my-runs rank run-a run-b
 
+# Export selected runs and import them into another store
+a-eval experiments --store ./my-runs export run-a run-b --output backups/runs.json
+a-eval experiments --store ./restored import backups/runs.json
+
 # Set custom criterion weights
 a-eval experiments --store ./my-runs rank run-a run-b \
   --quality-weight 0.6 --speed-weight 0.3 --cost-weight 0.1
@@ -156,3 +160,9 @@ entire bundle before writing, rejects duplicate IDs and malformed/non-standard
 JSON, and never overwrites existing experiment files. If publishing any record
 fails, records created by that import attempt are rolled back. Keep backups in
 a separate trusted location; bundles may contain prompts and model outputs.
+
+
+The `experiments export` and `experiments import` commands use the same
+versioned bundle format as the Python API. Export requires a new output path;
+import rejects ID conflicts and reports a concise error without leaving a
+partially imported set of records.
