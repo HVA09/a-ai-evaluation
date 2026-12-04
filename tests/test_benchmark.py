@@ -22,7 +22,7 @@ def _result(case_id, passed, latency, metrics=None):
 
 
 def test_benchmark_runs_same_cases_for_each_adapter_in_order():
-    cases = [EvaluationCase("one", "prompt 1"), EvaluationCase("two", "prompt 2")]
+    cases = [EvaluationCase("one", "prompt 1", "ok"), EvaluationCase("two", "prompt 2", "ok")]
     adapters = [
         StaticAdapter("provider-a", "model-a", "ok", 10.0),
         StaticAdapter("provider-b", "model-b", "", 20.0),
