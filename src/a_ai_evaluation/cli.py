@@ -105,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
     key_role.add_argument("key_id")
     key_role.add_argument("role", choices=sorted(ROLES))
 
-    audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")\n    audit_commands.add_argument("--store", type=Path, default=Path(".a-eval/security-audit.jsonl"),\n                                help="security audit log path")\n    audit_subcommands = audit_commands.add_subparsers(dest="audit_command", required=True)\n    audit_subcommands.add_parser("verify", help="verify the complete audit hash chain")\n    audit_list = audit_subcommands.add_parser("list", help="show verified audit events")\n    audit_list.add_argument("--limit", type=int, default=100, help="maximum newest events to show")\n\n    audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")
+    audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")
     audit_commands.add_argument("--store", type=Path, default=Path(".a-eval/security-audit.jsonl"),
                                 help="security audit log path")
     audit_subcommands = audit_commands.add_subparsers(dest="audit_command", required=True)
