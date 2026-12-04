@@ -19,6 +19,7 @@ from .dataset_registry import (
     load_registered_dataset,
     register_dataset,
 )
+from .incidents import build_incident_report
 from .experiments import (
     compare_experiments,
     export_experiments,
@@ -126,6 +127,14 @@ def build_parser() -> argparse.ArgumentParser:
     alerts.add_argument("--rate-limit-threshold", type=int, default=10,
                         help="rate-limit responses per actor before alerting")
 
+    incidents = commands.add_parser("incidents", help="generate read-only security incident playbooks")
+    incidents.add_argument("--store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")),
+                           help="security audit log path")
+    incidents.add_argument("--window-seconds", type=int, default=300)
+    incidents.add_argument("--failed-auth-threshold", type=int, default=5)
+    incidents.add_argument("--forbidden-threshold", type=int, default=5)
+    incidents.add_argument("--rate-limit-threshold", type=int, default=10)
+
     session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
     session_commands.add_argument("--store", type=Path, default=Path(".a-eval/sessions.json"),
                                   help="session store path")
@@ -170,7 +179,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit", "alerts"}
+    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit", "alerts", "incidents"}
     if raw_args and raw_args[0] not in commands | {"-h", "--help"}:
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -210,6 +219,23 @@ def main(argv: Sequence[str] | None = None) -> int:
             ))
         except (RuntimeError, OSError, TypeError, ValueError) as exc:
             parser.error(f"cannot evaluate security alerts: {exc}")
+        return 0
+
+    if args.command == "incidents":
+        try:
+            alert_result = evaluate_security_alerts(
+                args.store,
+                window_seconds=args.window_seconds,
+                failed_auth_threshold=args.failed_auth_threshold,
+                forbidden_threshold=args.forbidden_threshold,
+                rate_limit_threshold=args.rate_limit_threshold,
+            )
+            report = build_incident_report(alert_result)
+        except RuntimeError:
+            report = build_incident_report(None, audit_integrity_ok=False)
+        except (OSError, TypeError, ValueError) as exc:
+            parser.error(f"cannot generate incident response report: {exc}")
+        _json_print(report)
         return 0
 
     if args.command == "dashboard-keys":
