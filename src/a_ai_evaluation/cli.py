@@ -31,7 +31,6 @@ from .experiments import (
 from .rbac import ROLES
 from .security_alerts import evaluate_security_alerts
 from .sessions import create_session, list_sessions, revoke_session
-from .security_alerts import evaluate_security_alerts
 
 
 def validate_dataset(path: Path) -> int:
@@ -118,8 +117,8 @@ def build_parser() -> argparse.ArgumentParser:
     alerts = commands.add_parser("alerts", help="evaluate security alerts from the verified audit trail")
     alerts.add_argument("--store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")),
                         help="security audit log path")
-    alerts.add_argument("--window-seconds", type=float, default=600,
-                        help="trailing evaluation window (default: 600)")
+    alerts.add_argument("--window-seconds", type=int, default=300,
+                        help="trailing evaluation window in seconds (default: 300)")
     alerts.add_argument("--failed-auth-threshold", type=int, default=5,
                         help="failed authentication events per actor before alerting")
     alerts.add_argument("--forbidden-threshold", type=int, default=5,
@@ -207,7 +206,6 @@ def main(argv: Sequence[str] | None = None) -> int:
                 window_seconds=args.window_seconds,
                 failed_auth_threshold=args.failed_auth_threshold,
                 forbidden_threshold=args.forbidden_threshold,
-                rate_limit_threshold=args.rate_limit_threshold,
                 rate_limit_threshold=args.rate_limit_threshold,
             ))
         except (RuntimeError, OSError, TypeError, ValueError) as exc:
