@@ -7,7 +7,6 @@ from urllib.request import Request, urlopen
 
 import pytest
 
-
 from a_ai_evaluation import (
     DatasetSnapshot,
     EvaluationCase,
