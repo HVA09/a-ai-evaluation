@@ -76,6 +76,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     parser = build_parser()
+    if not raw_args:
+        parser.print_help()
+        return 0
     args = parser.parse_args(raw_args)
 
     if args.command == "validate":
