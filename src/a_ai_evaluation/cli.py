@@ -29,7 +29,7 @@ from .experiments import (
     save_experiment,
 )
 from .rbac import ROLES
-from .security_monitor import evaluate_security_alerts
+from .security_alerts import evaluate_security_alerts
 from .sessions import create_session, list_sessions, revoke_session
 from .security_alerts import evaluate_security_alerts
 
@@ -124,6 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="failed authentication events per actor before alerting")
     alerts.add_argument("--forbidden-threshold", type=int, default=5,
                         help="permission denials per actor before alerting")
+    alerts.add_argument("--rate-limit-threshold", type=int, default=10,
+                        help="rate-limit responses per actor before alerting")
 
     session_commands = commands.add_parser("dashboard-sessions", help="manage expiring dashboard sessions")
     session_commands.add_argument("--store", type=Path, default=Path(".a-eval/sessions.json"),
@@ -205,6 +207,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 window_seconds=args.window_seconds,
                 failed_auth_threshold=args.failed_auth_threshold,
                 forbidden_threshold=args.forbidden_threshold,
+                rate_limit_threshold=args.rate_limit_threshold,
                 rate_limit_threshold=args.rate_limit_threshold,
             ))
         except (RuntimeError, OSError, TypeError, ValueError) as exc:
