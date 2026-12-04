@@ -90,3 +90,14 @@ def test_dashboard_key_cli_create_list_and_revoke(tmp_path, capsys):
     assert main(["dashboard-keys", "--store", str(store), "revoke", created["key_id"]]) == 0
     revoked = json.loads(capsys.readouterr().out)
     assert revoked["revoked"] is True
+
+
+def test_dashboard_rejects_key_store_without_active_keys(tmp_path, monkeypatch):
+    from a_ai_evaluation.http_api import API_KEYS_FILE_ENV, serve_dashboard
+
+    path = tmp_path / "keys.json"
+    key = create_api_key(path, "temporary", ["overview:read"])
+    revoke_api_key(path, key["key_id"])
+    monkeypatch.setenv(API_KEYS_FILE_ENV, str(path))
+    with pytest.raises(RuntimeError, match="no active keys"):
+        serve_dashboard(tmp_path / "datasets", tmp_path / "experiments")
