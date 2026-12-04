@@ -127,3 +127,30 @@ request. The key-store mode and legacy token configuration are mutually
 exclusive. Keep the file private and backed up securely; losing it requires
 issuing replacement keys. Key management is local CLI functionality only;
 there are no HTTP key-creation or revocation endpoints.
+
+
+## Expiring dashboard sessions
+
+When using the multi-key authentication mode, clients may exchange an API key
+for a shorter-lived session through the local CLI. The API key is entered with
+hidden terminal input and is not placed in shell history:
+
+```bash
+a-eval dashboard-sessions --keys-store "$HOME/.config/a-eval/api-keys.json" \
+  --store "$HOME/.config/a-eval/sessions.json" create --ttl 28800
+a-eval dashboard-sessions --store "$HOME/.config/a-eval/sessions.json" list
+a-eval dashboard-sessions --store "$HOME/.config/a-eval/sessions.json" revoke SESSION_ID
+```
+
+The default session lifetime is 8 hours; configurable lifetimes range from
+60 seconds to 30 days. The generated `aesess_` bearer secret is displayed once,
+while the store persists only its SHA-256 digest. Sessions inherit the
+originating API key's scopes and are rejected after expiry, individual
+revocation, or revocation of their parent API key. Session metadata never
+includes the secret. The store is written atomically with owner-only
+permissions (0600 on POSIX systems).
+
+Set `A_EVAL_SESSIONS_FILE` to choose the session store path; the default is
+`.a-eval/sessions.json`. Session creation and revocation are local CLI
+operations, not HTTP endpoints. Legacy single-token mode remains unchanged;
+session issuance requires the multi-key API key store.
