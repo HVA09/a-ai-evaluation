@@ -74,8 +74,12 @@ def test_comparison_report_requires_identical_case_order_and_reports_latency_per
 
     assert report["report_type"] == "benchmark_comparison"
     assert report["case_ids"] == ["a", "b"]
+    assert [item["case_id"] for item in report["case_comparisons"]] == ["a", "b"]
+    assert report["case_comparisons"][0]["adapters"]["fast"]["passed"] is True
+    assert report["case_comparisons"][1]["adapters"]["fast"]["passed"] is False
     fast = report["reports"]["fast"]["summary"]
     assert fast["pass_rate"] == 0.5
+    assert fast["mean_score"] == 0.5
     assert fast["latency_p50_ms"] == 5
     assert fast["latency_p95_ms"] == 10
 
