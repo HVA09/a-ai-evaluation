@@ -105,6 +105,11 @@ Python code. The default store is `.a-eval/experiments`; override it with
 a-eval datasets/smoke.json
 a-eval validate datasets/smoke.json
 
+# Save an evaluation report as a new experiment
+a-eval experiments --store ./my-runs save report.json --id run-a
+a-eval experiments --store ./my-runs save report.json \\
+  --id run-b --metadata '{"git_revision":"abc123","tag":"candidate"}'
+
 # List and inspect saved runs
 a-eval experiments list
 a-eval experiments --store ./my-runs list
@@ -119,6 +124,8 @@ a-eval experiments --store ./my-runs rank run-a run-b \
   --quality-weight 0.6 --speed-weight 0.3 --cost-weight 0.1
 ```
 
+The save command reads a report JSON file and writes a new immutable-on-create
+experiment record. Its optional `--metadata` value must be a JSON object; when
+`--id` is omitted, a UUID-based ID is generated. Existing IDs are never overwritten.
 List output is concise; show, compare, and rank emit JSON for scripting and
-redirection. These commands only read existing experiment records; they do not
-invoke models, create new experiments, or contact providers.
+redirection. These commands do not invoke models or contact providers.
