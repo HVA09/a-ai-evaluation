@@ -27,10 +27,17 @@ def _latency_percentile(results: list[EvaluationResult], percentile: int) -> flo
 
 
 def _attach_dataset(report: dict[str, Any], dataset: DatasetSnapshot | None) -> None:
-    if dataset is not None:
-        if not isinstance(dataset, DatasetSnapshot):
-            raise TypeError("dataset must be a DatasetSnapshot")
-        report["dataset"] = dataset.metadata()
+    if dataset is None:
+        return
+    if not isinstance(dataset, DatasetSnapshot):
+        raise TypeError("dataset must be a DatasetSnapshot")
+    report_case_ids = report.get("case_ids")
+    if report_case_ids is None:
+        report_case_ids = [item["case_id"] for item in report.get("results", [])]
+    dataset_case_ids = [case.case_id for case in dataset.cases]
+    if report_case_ids != dataset_case_ids:
+        raise ValueError("report results must match dataset case IDs in the same order")
+    report["dataset"] = dataset.metadata()
 
 
 def build_report(results: list[EvaluationResult], *, dataset: DatasetSnapshot | None = None) -> dict[str, Any]:
@@ -53,8 +60,6 @@ def build_comparison_report(results_by_adapter: dict[str, list[EvaluationResult]
     """Build a side-by-side report, requiring identical case ordering per adapter."""
     if not results_by_adapter:
         raise ValueError("at least one adapter result set is required")
-    if dataset is not None and not isinstance(dataset, DatasetSnapshot):
-        raise TypeError("dataset must be a DatasetSnapshot")
     expected_case_ids: list[str] | None = None
     reports: dict[str, dict[str, Any]] = {}
     comparisons: list[dict[str, Any]] = []
@@ -69,7 +74,7 @@ def build_comparison_report(results_by_adapter: dict[str, list[EvaluationResult]
             expected_case_ids = case_ids
         elif case_ids != expected_case_ids:
             raise ValueError("all adapters must be evaluated on the same cases in the same order")
-        report = build_report(results, dataset=dataset)
+        report = build_report(results)
         summary = dict(report["summary"])
         summary["latency_p50_ms"] = _latency_percentile(results, 50)
         summary["latency_p95_ms"] = _latency_percentile(results, 95)
@@ -91,6 +96,9 @@ def build_comparison_report(results_by_adapter: dict[str, list[EvaluationResult]
         "case_comparisons": case_comparisons, "reports": reports,
     }
     _attach_dataset(report, dataset)
+    if dataset is not None:
+        for adapter_report in reports.values():
+            adapter_report["dataset"] = dataset.metadata()
     return report
 
 
