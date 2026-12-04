@@ -135,5 +135,5 @@ def test_dashboard_regression_rejects_missing_dataset_provenance(tmp_path):
     record = json.loads(path.read_text())
     record["dataset"] = None
     path.write_text(json.dumps(record))
-    with pytest.raises(ValueError, match="dataset provenance"):
+    with pytest.raises(TypeError, match="dataset provenance"):
         dashboard_regression("baseline", "candidate", store)
