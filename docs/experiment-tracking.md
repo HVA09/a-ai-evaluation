@@ -196,8 +196,12 @@ result = run_registered_benchmark(
 Adapter identities use the exact `provider/model` key exposed by
 `run_benchmark`. IDs are optional; when omitted, the experiment store generates
 UUID-based IDs. The function completes all adapter executions and report
-construction before saving any record. If persistence fails partway through,
-records created by that invocation are removed. Adapter generation failures are
-retained as failed evaluation results, matching the runner's established
-failure-isolation behavior. This is a local sequential pipeline: it performs no
-provider discovery, network calls, or automatic credentials setup.
+construction before saving any record. Its return value includes the registered
+dataset metadata, a side-by-side comparison report, and the IDs plus summary
+metrics of each saved experiment. The comparison report can be used directly by
+a future dashboard without reading every experiment record again. If persistence
+fails partway through, records created by that invocation are removed. Adapter
+generation failures are retained as failed evaluation results, matching the
+runner's established failure-isolation behavior. This is a local sequential
+pipeline: it performs no provider discovery, network calls, or automatic
+credentials setup.
