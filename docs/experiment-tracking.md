@@ -166,3 +166,38 @@ The `experiments export` and `experiments import` commands use the same
 versioned bundle format as the Python API. Export requires a new output path;
 import rejects ID conflicts and reports a concise error without leaving a
 partially imported set of records.
+
+
+## Run a registered dataset end to end
+
+Use `run_registered_benchmark` to load an immutable registry version, execute
+all supplied adapters against the same ordered cases, and save one ordinary
+single-model experiment per adapter. Each saved report carries the dataset
+fingerprint and version, so the existing historical comparison and ranking
+APIs can consume the results directly.
+
+```python
+from a_ai_evaluation import run_registered_benchmark
+
+result = run_registered_benchmark(
+    adapters=[baseline_adapter, candidate_adapter],
+    dataset_id="support-quality",
+    dataset_version="v2",
+    registry_dir=".a-eval/datasets",
+    experiment_store=".a-eval/experiments",
+    metadata={"git_revision": "abc123"},
+    experiment_ids={
+        "provider/model-baseline": "support-baseline-v2",
+        "provider/model-candidate": "support-candidate-v2",
+    },
+)
+```
+
+Adapter identities use the exact `provider/model` key exposed by
+`run_benchmark`. IDs are optional; when omitted, the experiment store generates
+UUID-based IDs. The function completes all adapter executions and report
+construction before saving any record. If persistence fails partway through,
+records created by that invocation are removed. Adapter generation failures are
+retained as failed evaluation results, matching the runner's established
+failure-isolation behavior. This is a local sequential pipeline: it performs no
+provider discovery, network calls, or automatic credentials setup.
