@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import math
 from collections.abc import Sequence
+from typing import Any
 
+from .dataset import DatasetSnapshot
 from .models import EvaluationResult
 
 
@@ -23,25 +25,52 @@ def detect_regressions(
     max_pass_rate_drop: float = 0.0,
     max_mean_score_drop: float = 0.0,
     max_latency_increase_ratio: float = 0.0,
-) -> dict[str, object]:
-    """Compare aligned runs and report meaningful quality or latency regressions.
+    baseline_dataset: DatasetSnapshot | None = None,
+    candidate_dataset: DatasetSnapshot | None = None,
+) -> dict[str, Any]:
+    """Compare aligned runs and report quality or latency regressions.
 
-    Thresholds are tolerated changes: a regression is reported only when the
-    measured drop/increase is strictly greater than its configured threshold.
-    This is a deterministic comparison, not a statistical significance test.
+    When dataset snapshots are supplied, both are required and must have the
+    same content fingerprint. This prevents attributing changes in test inputs
+    to a model/runtime regression. Thresholds are tolerated changes, not
+    statistical significance tests.
     """
     pass_threshold = _threshold("max_pass_rate_drop", max_pass_rate_drop)
     score_threshold = _threshold("max_mean_score_drop", max_mean_score_drop)
     latency_threshold = _threshold("max_latency_increase_ratio", max_latency_increase_ratio)
 
+    if (baseline_dataset is None) != (candidate_dataset is None):
+        raise ValueError("baseline_dataset and candidate_dataset must be provided together")
+    dataset_metadata = None
+    if baseline_dataset is not None and candidate_dataset is not None:
+        if not isinstance(baseline_dataset, DatasetSnapshot) or not isinstance(
+            candidate_dataset, DatasetSnapshot
+        ):
+            raise TypeError("dataset provenance values must be DatasetSnapshot instances")
+        if baseline_dataset.fingerprint != candidate_dataset.fingerprint:
+            raise ValueError("baseline and candidate datasets must have identical fingerprints")
+        dataset_metadata = {
+            "baseline": baseline_dataset.metadata(),
+            "candidate": candidate_dataset.metadata(),
+        }
+
     old = list(baseline)
     new = list(candidate)
-    old_ids = [result.case_id for result in old]
-    new_ids = [result.case_id for result in new]
     if not old or not new:
         raise ValueError("baseline and candidate runs must both contain results")
+    if any(not isinstance(item, EvaluationResult) for item in (*old, *new)):
+        raise TypeError("baseline and candidate must contain EvaluationResult values")
+
+    old_ids = [result.case_id for result in old]
+    new_ids = [result.case_id for result in new]
+    if len(old_ids) != len(set(old_ids)) or len(new_ids) != len(set(new_ids)):
+        raise ValueError("baseline and candidate case IDs must be unique")
     if old_ids != new_ids:
         raise ValueError("baseline and candidate must contain the same case IDs in the same order")
+    if baseline_dataset is not None:
+        dataset_ids = [case.case_id for case in baseline_dataset.cases]
+        if old_ids != dataset_ids:
+            raise ValueError("result case IDs must match the supplied dataset in the same order")
 
     case_regressions: list[dict[str, object]] = []
     for before, after in zip(old, new, strict=True):
@@ -109,7 +138,7 @@ def detect_regressions(
     if latency_regressed:
         aggregate_regressions.append("mean_latency_increase")
 
-    return {
+    report = {
         "schema_version": "1.0",
         "report_type": "regression_comparison",
         "regressed": bool(aggregate_regressions or case_regressions),
@@ -117,3 +146,6 @@ def detect_regressions(
         "case_regressions": case_regressions,
         "summary": summary,
     }
+    if dataset_metadata is not None:
+        report["dataset"] = dataset_metadata
+    return report
