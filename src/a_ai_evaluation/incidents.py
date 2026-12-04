@@ -92,7 +92,7 @@ def build_incident_report(
 
     for alert in alerts:
         if not isinstance(alert, dict):
-            raise ValueError("each alert must be an object")
+            raise TypeError("each alert must be an object")
         code = alert.get("code")
         if code not in _PLAYBOOKS:
             raise ValueError(f"no incident playbook is defined for alert code: {code!r}")
