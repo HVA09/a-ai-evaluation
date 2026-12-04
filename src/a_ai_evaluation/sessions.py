@@ -1,0 +1,148 @@
+"""Local expiring dashboard sessions backed by hashed bearer secrets."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import os
+import secrets
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from .api_keys import identify_api_key, list_api_keys
+
+_LOCK = threading.RLock()
+SCHEMA_VERSION = "1.0"
+DEFAULT_TTL_SECONDS = 8 * 60 * 60
+MAX_TTL_SECONDS = 30 * 24 * 60 * 60
+
+
+def _digest(secret: str) -> str:
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()
+
+
+def _read(path: str | Path) -> dict:
+    try:
+        data = json.loads(Path(path).expanduser().read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError("cannot read session store or store is malformed") from exc
+    if not isinstance(data, dict) or set(data) != {"schema_version", "sessions"}:
+        raise RuntimeError("invalid session store structure")
+    if data["schema_version"] != SCHEMA_VERSION or not isinstance(data["sessions"], list):
+        raise RuntimeError("unsupported session store schema")
+    seen = set()
+    for item in data["sessions"]:
+        if not isinstance(item, dict) or set(item) != {
+            "session_id", "key_id", "token_sha256", "scopes",
+            "created_at", "expires_at", "revoked",
+        }:
+            raise RuntimeError("invalid session record")
+        if (not isinstance(item["session_id"], str) or not item["session_id"]
+            or item["session_id"] in seen
+            or not isinstance(item["key_id"], str) or not item["key_id"]
+            or not isinstance(item["token_sha256"], str)
+            or len(item["token_sha256"]) != 64
+            or any(c not in "0123456789abcdef" for c in item["token_sha256"])
+            or not isinstance(item["scopes"], list) or not item["scopes"]
+            or any(not isinstance(scope, str) for scope in item["scopes"])
+            or len(item["scopes"]) != len(set(item["scopes"]))
+            or not isinstance(item["created_at"], (int, float))
+            or isinstance(item["created_at"], bool)
+            or not isinstance(item["expires_at"], (int, float))
+            or isinstance(item["expires_at"], bool)
+            or not isinstance(item["revoked"], bool)):
+            raise RuntimeError("invalid session record")
+        seen.add(item["session_id"])
+    return data
+
+
+def _write(path: str | Path, data: dict) -> None:
+    target = Path(path).expanduser()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd, temp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as stream:
+            json.dump(data, stream, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False)
+            stream.write("\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, target)
+        if hasattr(os, "chmod"):
+            os.chmod(target, 0o600)
+    finally:
+        try:
+            os.unlink(temp)
+        except FileNotFoundError:
+            pass
+
+
+def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
+                   *, ttl_seconds: int = DEFAULT_TTL_SECONDS, now: float | None = None) -> dict:
+    if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= MAX_TTL_SECONDS:
+        raise ValueError("session TTL must be between 60 seconds and 30 days")
+    identity = identify_api_key(api_keys_file, api_key)
+    if identity is None:
+        raise ValueError("invalid or revoked API key")
+    timestamp = time.time() if now is None else now
+    secret = "aesess_" + secrets.token_urlsafe(36)
+    target = Path(path).expanduser()
+    with _LOCK:
+        if target.exists():
+            data = _read(target)
+        else:
+            data = {"schema_version": SCHEMA_VERSION, "sessions": []}
+        session_id = secrets.token_hex(8)
+        record = {
+            "session_id": session_id, "key_id": identity["key_id"],
+            "token_sha256": _digest(secret), "scopes": identity["scopes"],
+            "created_at": timestamp, "expires_at": timestamp + ttl_seconds,
+            "revoked": False,
+        }
+        data["sessions"].append(record)
+        _write(target, data)
+    return {
+        "session_id": session_id, "secret": secret, "key_id": identity["key_id"],
+        "scopes": identity["scopes"], "created_at": timestamp,
+        "expires_at": timestamp + ttl_seconds,
+    }
+
+
+def authenticate_session(path: str | Path, api_keys_file: str | Path, supplied: str,
+                         *, now: float | None = None) -> list[str] | None:
+    if not isinstance(supplied, str) or not supplied:
+        return None
+    candidate = _digest(supplied)
+    timestamp = time.time() if now is None else now
+    with _LOCK:
+        data = _read(path)
+    parent_keys = {item["key_id"]: item for item in list_api_keys(api_keys_file)}
+    matched = None
+    for item in data["sessions"]:
+        equal = hmac.compare_digest(candidate, item["token_sha256"])
+        parent = parent_keys.get(item["key_id"])
+        if (equal and not item["revoked"] and item["expires_at"] > timestamp
+            and parent is not None and not parent["revoked"]):
+            matched = item["scopes"]
+    return list(matched) if matched is not None else None
+
+
+def list_sessions(path: str | Path) -> list[dict]:
+    with _LOCK:
+        data = _read(path)
+    return [{key: value for key, value in item.items() if key != "token_sha256"}
+            for item in data["sessions"]]
+
+
+def revoke_session(path: str | Path, session_id: str) -> dict:
+    with _LOCK:
+        data = _read(path)
+        matches = [item for item in data["sessions"] if item["session_id"] == session_id]
+        if not matches:
+            raise KeyError("unknown session ID")
+        matches[0]["revoked"] = True
+        _write(path, data)
+        return {key: value for key, value in matches[0].items() if key != "token_sha256"}
