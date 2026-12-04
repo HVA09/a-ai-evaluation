@@ -2,7 +2,8 @@ import json
 
 import pytest
 
-from a_ai_evaluation import api_keys, sessions as sessions_module
+from a_ai_evaluation import api_keys
+from a_ai_evaluation import sessions as sessions_module
 from a_ai_evaluation.api_keys import create_api_key, revoke_api_key, set_api_key_role
 from a_ai_evaluation.audit import append_audit_event, read_audit_events, verify_audit_log
 from a_ai_evaluation.sessions import create_session, revoke_session
