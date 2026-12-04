@@ -85,7 +85,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 )
                 return
             self._send_json(HTTPStatus.OK, payload)
-        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+        except (TypeError, ValueError) as exc:
             self._send_json(
                 HTTPStatus.BAD_REQUEST,
                 {"error": "invalid_request", "message": str(exc)},
