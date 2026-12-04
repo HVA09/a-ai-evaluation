@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
-from .api_keys import authenticate_api_key
+from .api_keys import authenticate_api_key, list_api_keys
 from .dashboard import (
     dashboard_compare,
     dashboard_datasets,
@@ -138,7 +138,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if not separator or scheme.lower() != "bearer" or not supplied:
             return False
         if self.api_keys_file is not None:
-            scopes = authenticate_api_key(self.api_keys_file, supplied)
+            try:
+                scopes = authenticate_api_key(self.api_keys_file, supplied)
+            except RuntimeError:
+                return False
             if scopes is None:
                 return False
             self.api_scopes = frozenset(scopes)
@@ -330,6 +333,9 @@ def serve_dashboard(
             raise RuntimeError(f"configure only {API_KEYS_FILE_ENV} or the legacy token variables")
         if not Path(keys_file).expanduser().is_file():
             raise RuntimeError(f"API key store configured by {API_KEYS_FILE_ENV} does not exist")
+        key_records = list_api_keys(keys_file)
+        if not any(not record["revoked"] for record in key_records):
+            raise RuntimeError("dashboard API key store has no active keys")
         handler = make_dashboard_handler(registry_dir, experiment_store, api_keys_file=keys_file)
     else:
         api_token = load_api_token()
