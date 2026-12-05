@@ -1,4 +1,10 @@
 import json
+
+def _revoke_key_after_barrier(path, key_id, start):
+    start.wait(timeout=5)
+    revoke_api_key(path, key_id)
+
+
 import threading
 from http.server import ThreadingHTTPServer
 from urllib.error import HTTPError
@@ -13,6 +19,37 @@ from a_ai_evaluation.api_keys import (
     revoke_api_key,
 )
 from a_ai_evaluation.http_api import make_dashboard_handler
+
+
+def test_concurrent_process_revocations_do_not_lose_updates(tmp_path):
+    from multiprocessing import Event, Process
+
+    from a_ai_evaluation.api_keys import list_api_keys
+
+    path = tmp_path / "keys.json"
+    first = create_api_key(path, "first", ["overview:read"])
+    second = create_api_key(path, "second", ["datasets:read"])
+    start = Event()
+    processes = [
+        Process(target=_revoke_key_after_barrier, args=(str(path), first["key_id"], start)),
+        Process(target=_revoke_key_after_barrier, args=(str(path), second["key_id"], start)),
+    ]
+    for process in processes:
+        process.start()
+    start.set()
+    for process in processes:
+        process.join(timeout=5)
+    try:
+        assert all(not process.is_alive() for process in processes)
+        assert all(process.exitcode == 0 for process in processes)
+        records = {item["key_id"]: item for item in list_api_keys(path)}
+        assert records[first["key_id"]]["revoked"] is True
+        assert records[second["key_id"]]["revoked"] is True
+    finally:
+        for process in processes:
+            if process.is_alive():
+                process.terminate()
+                process.join(timeout=2)
 
 
 def test_api_key_store_hashes_secrets_and_lists_metadata(tmp_path):
