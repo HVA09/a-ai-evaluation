@@ -139,9 +139,10 @@ def _release_recovery_markers(
             if not quarantine.exists():
                 mark_recovery_required(target, store_name)
             _fsync_parent(pending)
-        except Exception:
-            # At least one marker should remain visible; never report success.
-            pass
+        except OSError as marker_error:
+            raise RuntimeError(
+                "could not re-establish the recovery guard; take the store out of service"
+            ) from marker_error
         raise
 
 def restore_credential_store(
