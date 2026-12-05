@@ -427,7 +427,6 @@ def test_restore_rejects_tampered_or_ambiguous_pending_markers(
 
 
 def _multiprocess_restore_attempt(args):
-    import traceback
     store, backup, audit, start, results = args
     from a_ai_evaluation.credential_store_recovery import restore_credential_store
 
@@ -438,7 +437,7 @@ def _multiprocess_restore_attempt(args):
             expected_transaction_id="a" * 32, actor="parallel-operator", confirm=True,
         )
         results.put(("restored", result["backup_sha256"]))
-    except Exception as exc:
+    except RuntimeError as exc:
         results.put((type(exc).__name__, str(exc)))
 
 
