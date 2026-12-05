@@ -151,12 +151,12 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
         if audit_path is None:
             _write(target, data)
         else:
-            begin_store_transaction(target, "session", "session.created")
+            transaction_id = begin_store_transaction(target, "session", "session.created")
             _write(target, data)
             try:
                 append_audit_event(audit_path, "session.created", actor="local_cli",
                                    details={"session_id": session_id, "key_id": identity["key_id"],
-                                            "expires_at": timestamp + ttl_seconds})
+                                            "expires_at": timestamp + ttl_seconds, "transaction_id": transaction_id})
             except Exception:
                 try:
                     if existed:
