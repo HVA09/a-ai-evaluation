@@ -323,3 +323,54 @@ def test_session_store_is_quarantined_when_audit_rollback_fails(tmp_path, monkey
         sessions.authenticate_session(
             target, keys, created["secret"], now=1001
         )
+
+
+@pytest.mark.parametrize("store_kind", ["api-key", "session"])
+@pytest.mark.parametrize("failed_finish_sync", [2, 3, 4])
+def test_audited_mutation_marker_release_fsync_failure_stays_quarantined(
+    tmp_path, monkeypatch, store_kind, failed_finish_sync
+):
+    from a_ai_evaluation import _recovery
+    from a_ai_evaluation.api_keys import authenticate_api_key
+    from a_ai_evaluation.sessions import authenticate_session
+
+    keys = tmp_path / "keys.json"
+    parent = create_api_key(keys, "finish-marker-parent")
+    audit = tmp_path / "audit.jsonl"
+    if store_kind == "api-key":
+        target = keys
+        operation = lambda: create_api_key(target, "audited-new", audit_path=audit)
+        authenticate = lambda: authenticate_api_key(target, parent["secret"])
+    else:
+        target = tmp_path / "sessions.json"
+        operation = lambda: create_session(
+            target, keys, parent["secret"], now=1000, audit_path=audit
+        )
+        created = create_session(target, keys, parent["secret"], now=500)
+        authenticate = lambda: authenticate_session(
+            target, keys, created["secret"], now=501
+        )
+
+    real_fsync_parent = _recovery._fsync_parent
+    calls = 0
+
+    def fail_selected_finish_sync(path):
+        nonlocal calls
+        calls += 1
+        if calls == failed_finish_sync:
+            raise OSError("simulated transaction-marker directory fsync failure")
+        return real_fsync_parent(path)
+
+    monkeypatch.setattr(_recovery, "_fsync_parent", fail_selected_finish_sync)
+    with pytest.raises(OSError, match="transaction-marker directory fsync failure"):
+        operation()
+
+    pending = target.with_name(f".{target.name}.transaction-pending")
+    quarantine = target.with_name(f".{target.name}.recovery-required")
+    assert pending.exists() or quarantine.exists()
+    with pytest.raises(RuntimeError, match="interrupted transaction|quarantined"):
+        authenticate()
+
+    monkeypatch.setattr(_recovery, "_fsync_parent", real_fsync_parent)
+    # The durable marker remains for operator inspection; no automatic retry or clearing.
+    assert pending.exists() or quarantine.exists()
