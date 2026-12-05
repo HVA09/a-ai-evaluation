@@ -119,6 +119,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
     rate_limiter: InMemoryRateLimiter
     server_version = "a-ai-evaluation-dashboard/1.0"
 
+    def version_string(self) -> str:
+        """Avoid disclosing the Python runtime version in HTTP response headers."""
+        return self.server_version
+
     def _send_json(self, status: HTTPStatus, payload: Any) -> None:
         route = urlsplit(self.path).path
         if route.startswith("/api/v1/") and self.audit_file is not None:
