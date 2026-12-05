@@ -1,5 +1,6 @@
 """Failure-oriented tests for operator-approved credential-store restore."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -359,7 +360,6 @@ def test_restore_rejects_hard_link_aliases_for_audit_path(tmp_path, alias_target
     backup = _api_backup(tmp_path / "backup.json")
     audit = tmp_path / "audit.jsonl"
     os_link_source = store if alias_target == "store" else backup
-    import os
     os.link(os_link_source, audit)
     before_store = store.read_bytes()
     before_backup = backup.read_bytes()
@@ -380,7 +380,6 @@ def test_restore_rejects_hard_link_alias_between_backup_and_store(tmp_path):
     store.write_text('{"schema_version":"1.0","keys":[]}\\n')
     marker = _pending(store)
     backup = tmp_path / "backup.json"
-    import os
     os.link(store, backup)
     before = store.read_bytes()
 
@@ -392,3 +391,35 @@ def test_restore_rejects_hard_link_alias_between_backup_and_store(tmp_path):
 
     assert store.read_bytes() == before
     assert marker.exists()
+
+
+@pytest.mark.parametrize(
+    "marker_text",
+    [
+        '{"version":2,"transaction_id":"' + "a" * 32 + '","store":"api-key","event_type":"api_key.revoked"}\\n',
+        '{"version":1,"transaction_id":"' + "a" * 32 + '","store":"session","event_type":"api_key.revoked"}\\n',
+        '{"version":1,"transaction_id":"' + "a" * 32 + '","transaction_id":"' + "b" * 32 + '","store":"api-key","event_type":"api_key.revoked"}\\n',
+    ],
+)
+def test_restore_rejects_tampered_or_ambiguous_pending_markers(
+    tmp_path, marker_text
+):
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+    marker = _transaction_marker(store)
+    marker.write_text(marker_text, encoding="utf-8")
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    before_store = store.read_bytes()
+    before_backup = backup.read_bytes()
+
+    with pytest.raises((ValueError, TypeError)):
+        restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="operator", confirm=True,
+        )
+
+    assert store.read_bytes() == before_store
+    assert backup.read_bytes() == before_backup
+    assert marker.read_text(encoding="utf-8") == marker_text
+    assert not audit.exists()
