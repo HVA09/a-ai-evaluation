@@ -145,7 +145,8 @@ def restore_credential_store(
         events = read_audit_events(audit)
         original_matches = [
             event for event in events
-            if isinstance(event.get("details"), dict)
+            if event.get("event_type") != "credential_store.recovered"
+            and isinstance(event.get("details"), dict)
             and event["details"].get("transaction_id") == expected_transaction_id
         ]
         if len(original_matches) > 1:

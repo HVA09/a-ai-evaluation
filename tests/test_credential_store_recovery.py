@@ -27,7 +27,7 @@ def test_restore_requires_explicit_confirmation(tmp_path):
     store.write_text("{}")
     marker = _pending(store)
     backup = _api_backup(tmp_path / "backup.json")
-    with pytest.raises(ValueError, match="confirmation"):
+    with pytest.raises(ValueError, match="acknowledgment"):
         restore_credential_store(store, backup, tmp_path / "audit.jsonl",
             store_name="api-key", expected_transaction_id="a" * 32, actor="operator")
     assert marker.exists()
@@ -155,3 +155,22 @@ def test_restore_is_idempotent_after_audit_append_before_marker_unlink(tmp_path,
         expected_transaction_id="a" * 32, actor="operator", confirm=True)
     assert result["status"] == "restored"
     assert len(read_audit_events(audit)) == 1
+
+
+
+def test_restore_validates_and_restores_session_store(tmp_path):
+    store = tmp_path / "sessions.json"
+    store.write_text("{}")
+    marker = _pending(store, kind="session", event="session.revoked")
+    backup = tmp_path / "sessions-backup.json"
+    backup.write_text(json.dumps({"schema_version": "1.0", "sessions": []}) + "\\n")
+    audit = tmp_path / "audit.jsonl"
+
+    result = restore_credential_store(store, backup, audit, store_name="session",
+        expected_transaction_id="a" * 32, actor="session-operator", confirm=True)
+
+    assert result["status"] == "restored"
+    assert json.loads(store.read_text()) == {"schema_version": "1.0", "sessions": []}
+    assert not marker.exists()
+    event = read_audit_events(audit)[0]
+    assert event["details"]["store"] == "session"
