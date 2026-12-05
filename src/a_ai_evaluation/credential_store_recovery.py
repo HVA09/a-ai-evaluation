@@ -170,8 +170,13 @@ def restore_credential_store(
     target = Path(store_path).expanduser()
     backup = Path(backup_path).expanduser()
     audit = Path(audit_path).expanduser()
-    if target.resolve() == backup.resolve():
+    resolved_target = target.resolve()
+    resolved_backup = backup.resolve()
+    resolved_audit = audit.resolve()
+    if resolved_target == resolved_backup:
         raise ValueError("backup and live store must be different files")
+    if resolved_audit in {resolved_target, resolved_backup}:
+        raise ValueError("audit log, backup, and live store must be different files")
     if target.is_symlink():
         raise RuntimeError("credential store must not be a symbolic link")
     pending = _transaction_marker(target)
