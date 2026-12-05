@@ -405,7 +405,7 @@ def test_restore_rejects_tampered_or_ambiguous_pending_markers(
     tmp_path, marker_text
 ):
     store = tmp_path / "keys.json"
-    store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+    store.write_text('{"schema_version":"1.0","keys":[]}\n')
     marker = _transaction_marker(store)
     marker.write_text(marker_text, encoding="utf-8")
     backup = _api_backup(tmp_path / "backup.json")
