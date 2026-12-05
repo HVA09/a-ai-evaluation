@@ -15,7 +15,6 @@ from a_ai_evaluation import (
     run_registered_benchmark,
 )
 from a_ai_evaluation.api_keys import create_api_key
-from a_ai_evaluation.sessions import create_session
 from a_ai_evaluation.http_api import (
     TOKEN_ENV,
     TOKEN_FILE_ENV,
@@ -24,6 +23,7 @@ from a_ai_evaluation.http_api import (
     make_dashboard_handler,
     serve_dashboard,
 )
+from a_ai_evaluation.sessions import create_session
 
 TEST_TOKEN = "test-token-for-dashboard-api-that-is-long-enough"
 
@@ -433,7 +433,8 @@ def test_http_api_fails_closed_for_malformed_credential_store(tmp_path, credenti
 
 def test_http_api_does_not_log_audit_exception_details(tmp_path, caplog, monkeypatch):
     import logging
-    import a_ai_evaluation.http_api as http_api
+
+    from a_ai_evaluation import http_api
 
     registry, store = _seed(tmp_path)
     private_path = str(tmp_path / "private-secret-location")
