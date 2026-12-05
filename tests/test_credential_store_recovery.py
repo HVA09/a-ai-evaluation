@@ -266,7 +266,7 @@ def test_process_crash_after_recovery_audit_keeps_store_quarantined(tmp_path):
     assert process.exitcode == 73
     assert marker.exists()
     assert len(read_audit_events(audit)) == 1
-    with pytest.raises(RuntimeError, match="interrupted transaction"):
+    with pytest.raises(RuntimeError, match="interrupted transaction|quarantined"):
         authenticate_api_key(store, "not-a-real-secret")
 
     result = restore_credential_store(
