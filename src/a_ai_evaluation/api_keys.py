@@ -153,12 +153,12 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
         if audit_path is None:
             _write(target, data, create=not target.exists())
         else:
-            begin_store_transaction(target, "api-key", "api_key.created")
+            transaction_id = begin_store_transaction(target, "api-key", "api_key.created")
             _write(target, data, create=not target.exists())
             try:
                 append_audit_event(audit_path, "api_key.created", actor="local_cli",
                                    details={"key_id": key_id, "name": name.strip(), "role": role,
-                                            "scopes": sorted(selected)})
+                                            "scopes": sorted(selected), "transaction_id": transaction_id})
             except Exception:
                 try:
                     if existed:
