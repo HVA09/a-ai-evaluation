@@ -530,3 +530,152 @@ def test_authentication_reader_never_observes_partial_store_during_restore(
     assert json.loads(store.read_text()) == {"schema_version": "1.0", "keys": []}
     assert not marker.exists()
     assert len(read_audit_events(audit)) == 1
+
+
+def test_restore_serializes_external_audit_append_before_recovery_event(
+    tmp_path, monkeypatch
+):
+    import a_ai_evaluation.credential_store_recovery as recovery
+
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    append_audit_event(audit, "audit.seed")
+    real_append = recovery.append_audit_event
+
+    def concurrent_append(path, event_type, **kwargs):
+        append_audit_event(path, "operator.concurrent_note", actor="other-process")
+        return real_append(path, event_type, **kwargs)
+
+    monkeypatch.setattr(recovery, "append_audit_event", concurrent_append)
+    result = recovery.restore_credential_store(
+        store, backup, audit, store_name="api-key",
+        expected_transaction_id="a" * 32, actor="restore-operator", confirm=True,
+    )
+
+    events = read_audit_events(audit)
+    assert result["status"] == "restored"
+    assert [event["sequence"] for event in events] == [1, 2, 3]
+    assert [event["event_type"] for event in events] == [
+        "audit.seed", "operator.concurrent_note", "credential_store.recovered",
+    ]
+    assert events[-1]["details"]["transaction_id"] == "a" * 32
+    assert not marker.exists()
+
+
+def test_restore_fails_closed_if_audit_changes_after_initial_verification(
+    tmp_path, monkeypatch
+):
+    import a_ai_evaluation.credential_store_recovery as recovery
+    from a_ai_evaluation.api_keys import authenticate_api_key
+
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    append_audit_event(audit, "audit.seed")
+    real_append = recovery.append_audit_event
+
+    def tamper_then_append(path, event_type, **kwargs):
+        path.write_text(path.read_text().replace("audit.seed", "audit.tampered"))
+        return real_append(path, event_type, **kwargs)
+
+    monkeypatch.setattr(recovery, "append_audit_event", tamper_then_append)
+    with pytest.raises(RuntimeError, match="integrity"):
+        recovery.restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="restore-operator", confirm=True,
+        )
+
+    assert marker.exists()
+    assert json.loads(store.read_text()) == {"schema_version": "1.0", "keys": []}
+    with pytest.raises(RuntimeError, match="interrupted transaction|quarantined"):
+        authenticate_api_key(store, "not-a-real-secret")
+    with pytest.raises(RuntimeError, match="integrity"):
+        read_audit_events(audit)
+
+
+def test_restore_partial_audit_write_keeps_store_quarantined(tmp_path, monkeypatch):
+    import a_ai_evaluation.audit as audit_module
+    from a_ai_evaluation.api_keys import authenticate_api_key
+
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    real_write = audit_module.os.write
+    calls = 0
+
+    def partial_then_fail(fd, data):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return real_write(fd, bytes(data[:8]))
+        raise OSError("simulated audit partial-write failure")
+
+    monkeypatch.setattr(audit_module.os, "write", partial_then_fail)
+    with pytest.raises(OSError, match="partial-write failure"):
+        restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="restore-operator", confirm=True,
+        )
+
+    assert marker.exists()
+    assert audit.read_bytes() != b""
+    with pytest.raises(RuntimeError, match="interrupted transaction|quarantined"):
+        authenticate_api_key(store, "not-a-real-secret")
+    with pytest.raises(RuntimeError, match="integrity"):
+        read_audit_events(audit)
+
+
+@pytest.mark.parametrize("failure_point", ["replace", "directory_fsync", "permissions"])
+def test_restore_filesystem_failures_keep_previous_store_or_quarantine(
+    tmp_path, monkeypatch, failure_point
+):
+    import a_ai_evaluation.credential_store_recovery as recovery
+    from a_ai_evaluation.api_keys import authenticate_api_key
+
+    store = tmp_path / "keys.json"
+    original = b'{"schema_version":"1.0","keys":[]}\\n'
+    store.write_bytes(original)
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+
+    if failure_point == "replace":
+        monkeypatch.setattr(
+            recovery.os, "replace",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("replace denied")),
+        )
+        expected = "replace denied"
+    elif failure_point == "directory_fsync":
+        monkeypatch.setattr(
+            recovery, "_fsync_parent",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("directory fsync denied")),
+        )
+        expected = "directory fsync denied"
+    else:
+        monkeypatch.setattr(
+            recovery.os, "fchmod",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(PermissionError("chmod denied")),
+        )
+        expected = "chmod denied"
+
+    with pytest.raises((OSError, PermissionError), match=expected):
+        restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="restore-operator", confirm=True,
+        )
+
+    assert marker.exists()
+    if failure_point in {"replace", "permissions"}:
+        assert store.read_bytes() == original
+    else:
+        assert json.loads(store.read_text()) == {"schema_version": "1.0", "keys": []}
+    with pytest.raises(RuntimeError, match="interrupted transaction|quarantined"):
+        authenticate_api_key(store, "not-a-real-secret")
+    assert not audit.exists()
