@@ -290,3 +290,10 @@ survive every power-loss timing. If the filesystem cannot create or durably
 synchronize the guard after a release error, take the service out of use
 manually and follow the protected-backup recovery procedure. Filesystem and
 operating-system durability semantics remain platform dependent.
+
+
+### Abrupt process termination and orphaned temporary files
+
+Crash-point tests terminate a separate process without running Python cleanup before atomic replacement, after replacement but before parent-directory fsync, and after directory synchronization but before the recovery audit append. Both API-key and session authentication remain blocked by the durable pending marker; a retry with the same protected backup completes recovery. The tests also verify that the operating-system advisory lock is released when the process exits.
+
+A hard exit before replacement may leave a same-directory file matching the store-specific restore temporary-file prefix. Such files are not automatically deleted: an operator must first stop writers, verify the exact target store and directory, inspect the orphan's ownership/content/age, and preserve evidence when incident handling requires it. Delete only a positively identified temporary file after confirming no live process can own it; never bulk-delete matching files or treat an orphan as a valid backup. A crash after replacement but before directory fsync leaves persistence uncertain across power loss or filesystem failure; the pending marker keeps the store unavailable and requires the documented operator restore procedure. These tests model process termination, not physical power loss, controller-cache loss, or every filesystem's durability semantics.
