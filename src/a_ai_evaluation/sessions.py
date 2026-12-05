@@ -13,9 +13,9 @@ import threading
 import time
 from pathlib import Path
 
+from ._file_lock import file_lock
 from .api_keys import identify_api_key, list_api_keys
 from .audit import append_audit_event
-from ._file_lock import file_lock
 
 _LOCK = threading.RLock()
 SCHEMA_VERSION = "1.0"

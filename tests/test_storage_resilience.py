@@ -96,8 +96,8 @@ def test_api_key_store_serializes_independent_process_updates(tmp_path):
 
 
 def test_audit_serializes_independent_process_appends(tmp_path):
-    from concurrent.futures import ProcessPoolExecutor
     from a_ai_evaluation.audit import read_audit_events, verify_audit_log
+    from concurrent.futures import ProcessPoolExecutor
     target = str(tmp_path / "process-audit.jsonl")
     count = 12
     with ProcessPoolExecutor(max_workers=4) as pool:

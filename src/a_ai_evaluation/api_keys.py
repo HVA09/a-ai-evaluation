@@ -13,8 +13,8 @@ import uuid
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .audit import append_audit_event
 from ._file_lock import file_lock
+from .audit import append_audit_event
 from .rbac import READ_SCOPES, ROLES, SCOPES, role_for_scopes, role_scopes, validate_role_scopes
 
 SCHEMA_VERSION = "1.0"

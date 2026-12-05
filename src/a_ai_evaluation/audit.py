@@ -161,5 +161,5 @@ def read_audit_events(path: str | Path) -> list[dict]:
         try:
             with _open_read(target) as stream:
                 return [json.loads(line, object_pairs_hook=_unique_object) for line in stream]
-    except OSError as exc:
-        raise RuntimeError("security audit log is unreadable or integrity verification failed") from exc
+        except OSError as exc:
+            raise RuntimeError("security audit log is unreadable or integrity verification failed") from exc
