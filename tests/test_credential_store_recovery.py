@@ -646,6 +646,7 @@ def test_restore_filesystem_failures_keep_previous_store_or_quarantine(
     backup = _api_backup(tmp_path / "backup.json")
     audit = tmp_path / "audit.jsonl"
 
+    real_fchmod = recovery.os.fchmod
     if failure_point == "replace":
         monkeypatch.setattr(
             recovery.os, "replace",
@@ -672,6 +673,8 @@ def test_restore_filesystem_failures_keep_previous_store_or_quarantine(
         )
 
     assert marker.exists()
+    if failure_point == "permissions":
+        monkeypatch.setattr(recovery.os, "fchmod", real_fchmod)
     if failure_point in {"replace", "permissions"}:
         assert store.read_bytes() == original
     else:
