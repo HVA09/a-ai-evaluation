@@ -99,3 +99,38 @@ validation.
 API-key and session store operations take an advisory lock on a sibling lock file for the full read/modify/write transaction. Audit verification, reading, and appending use the same locking discipline, preventing cooperating local processes from overwriting committed updates or allocating duplicate audit sequence numbers. Lock files are owner-only on POSIX and symbolic-link lock targets are rejected.
 
 The lock is advisory and every writer must follow this protocol. It is intended for local filesystems with working OS file-lock semantics, not NFS, cloud-synced folders, or multi-host storage. A process crash releases the OS lock; an incomplete audit record remains an integrity failure and is never automatically repaired. Lock files may remain on disk.
+
+
+## Transaction boundaries and crash recovery
+
+Credential-store replacement and audit append are two separate filesystem
+operations. Advisory locks serialize cooperating processes, but they do not
+make the credential JSON file and the audit JSONL file one atomic transaction.
+The normal error path attempts to restore the previous credential-store
+snapshot when the required audit append raises an exception. Regression tests
+cover this rollback for API-key create/revoke/role-change and session
+create/revoke operations.
+
+There remains an unavoidable crash window after the credential store has been
+atomically replaced and before its audit event has been durably appended. A
+power loss, process termination, or machine crash in that interval can leave a
+credential-store change without its corresponding audit event. The current
+format has no transaction journal or cross-file commit protocol, so startup
+cannot reliably distinguish that case from an intentional pre-existing state.
+It does not automatically infer, reconstruct, or rewrite missing audit events.
+
+If an operation reports an audit failure, or an abrupt termination is
+suspected during a credential mutation, stop using the affected local
+credential stores until an operator compares them with a known-good protected
+backup and the verified audit history. Restore a consistent protected
+snapshot using an approved operational procedure; do not manually append
+invented audit events or recompute the hash chain. If the audit chain itself
+fails verification, all audit-derived security analysis remains fail-closed.
+
+The atomic store writer also treats a file fsync failure before replacement as
+a failed write and preserves the previous complete file; this path is covered
+by failure-injection tests. These guarantees are local-filesystem best effort,
+not an ACID transaction, distributed transaction, or universal power-loss
+guarantee. A future journal protocol requires its own versioned design,
+recovery semantics, threat review, and crash-point tests before being claimed
+as supported.
