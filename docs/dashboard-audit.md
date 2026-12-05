@@ -103,6 +103,24 @@ API-key and session store operations take an advisory lock on a sibling lock fil
 
 The lock is advisory and every writer must follow this protocol. It is intended for local filesystems with working OS file-lock semantics, not NFS, cloud-synced folders, or multi-host storage. A process crash releases the OS lock; an incomplete audit record remains an integrity failure and is never automatically repaired. Lock files may remain on disk.
 
+Session creation acquires the API-key store lock before the session-store lock
+and holds both through publication (and any configured audit append). API-key
+revocation and role changes use the same parent-store lock. Therefore session
+creation and parent-key lifecycle changes have a defined order: if creation
+gets the lock first, it completes before the revoke/role change; if the
+lifecycle change gets it first, creation observes the changed or revoked key
+and is denied. No session is issued from a stale parent-key snapshot. This
+cross-store order is always API-key store then session store; code must not
+introduce the reverse order.
+
+Authentication is snapshot-based rather than request-cancellation: API-key
+authentication is authorized against the locked store snapshot it reads.
+Session authentication checks a locked session snapshot and then a locked
+parent-key snapshot; revocation or role changes committed after the relevant
+snapshot do not retroactively cancel an already-authorized in-flight request,
+but subsequent authentications observe the change. Session scope equality
+with the parent key is required at the parent snapshot.
+
 
 ## Transaction boundaries and crash recovery
 
