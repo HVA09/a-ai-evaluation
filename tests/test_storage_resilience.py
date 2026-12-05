@@ -167,12 +167,18 @@ def test_session_mutations_fail_closed_after_audit_append_error(tmp_path, monkey
         assert not audit.exists()
 
 
-def _leave_pending_transaction_after_process_exit(path):
+def _crash_after_store_replace_before_audit(path):
+    import json
     import os
+    from pathlib import Path
 
     from a_ai_evaluation._recovery import begin_store_transaction
+    from a_ai_evaluation.api_keys import _write
 
-    begin_store_transaction(path, "api-key", "api_key.created")
+    data = json.loads(Path(path).read_text())
+    begin_store_transaction(path, "api-key", "api_key.revoked")
+    data["keys"][0]["revoked"] = True
+    _write(path, data)
     os._exit(0)
 
 
@@ -182,7 +188,7 @@ def test_abrupt_process_exit_leaves_store_quarantined(tmp_path):
     target = tmp_path / "keys.json"
     create_api_key(target, "before")
     process = Process(
-        target=_leave_pending_transaction_after_process_exit, args=(str(target),)
+        target=_crash_after_store_replace_before_audit, args=(str(target),)
     )
     process.start()
     process.join(timeout=10)
@@ -191,8 +197,37 @@ def test_abrupt_process_exit_leaves_store_quarantined(tmp_path):
     metadata = json.loads(marker.read_text())
     assert metadata["version"] == 1
     assert metadata["store"] == "api-key"
+    assert json.loads(target.read_text())["keys"][0]["revoked"] is True
     with pytest.raises(RuntimeError, match="interrupted transaction"):
         api_keys.authenticate_api_key(target, "not-a-real-secret")
+
+
+
+def test_successful_audited_credential_lifecycle_clears_pending_markers(tmp_path):
+    from a_ai_evaluation.audit import verify_audit_log
+
+    keys = tmp_path / "keys.json"
+    sessions_file = tmp_path / "sessions.json"
+    audit = tmp_path / "audit.jsonl"
+    created_key = create_api_key(keys, "lifecycle", audit_path=audit)
+    assert not (tmp_path / ".keys.json.transaction-pending").exists()
+
+    api_keys.set_api_key_role(keys, created_key["key_id"], "evaluator", audit_path=audit)
+    assert not (tmp_path / ".keys.json.transaction-pending").exists()
+
+    created_session = create_session(
+        sessions_file, keys, created_key["secret"], now=1000, audit_path=audit
+    )
+    assert not (tmp_path / ".sessions.json.transaction-pending").exists()
+
+    sessions.revoke_session(
+        sessions_file, created_session["session_id"], audit_path=audit
+    )
+    assert not (tmp_path / ".sessions.json.transaction-pending").exists()
+
+    api_keys.revoke_api_key(keys, created_key["key_id"], audit_path=audit)
+    assert not (tmp_path / ".keys.json.transaction-pending").exists()
+    assert verify_audit_log(audit)["event_count"] == 5
 
 
 def test_successful_audited_mutation_clears_pending_marker(tmp_path):
