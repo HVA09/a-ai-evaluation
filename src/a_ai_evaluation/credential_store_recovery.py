@@ -83,13 +83,17 @@ def _atomic_replace(target: Path, content: bytes) -> None:
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "wb") as stream:
+        stream = os.fdopen(fd, "wb")
+        fd = -1
+        with stream:
             stream.write(content)
             stream.flush()
             os.fsync(stream.fileno())
         os.replace(temp, target)
         _fsync_parent(target)
     finally:
+        if fd >= 0:
+            os.close(fd)
         temp.unlink(missing_ok=True)
 
 
