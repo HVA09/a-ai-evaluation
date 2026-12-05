@@ -129,7 +129,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     details={"method": self.command, "route": route, "status": int(status)},
                 )
             except (OSError, RuntimeError, TypeError, ValueError):
-                _AUDIT_LOGGER.exception("dashboard_audit_write_failed")
+                _AUDIT_LOGGER.error("dashboard_audit_write_failed")
                 status = HTTPStatus.SERVICE_UNAVAILABLE
                 payload = {"error": "audit_unavailable", "message": "security audit trail is unavailable"}
         body = json.dumps(
@@ -142,7 +142,8 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
         if status == HTTPStatus.TOO_MANY_REQUESTS:
             self.send_header("Retry-After", str(self.retry_after))
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
         if route.startswith("/api/v1/"):
             client = self.client_address[0] if self.client_address else "unknown"
             _AUDIT_LOGGER.info(
@@ -161,7 +162,10 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                     scopes = authenticate_session(self.sessions_file, self.api_keys_file, supplied)
                 else:
                     scopes = authenticate_api_key(self.api_keys_file, supplied)
-            except RuntimeError:
+            except (OSError, RuntimeError, TypeError, ValueError, KeyError):
+                # A credential store may become malformed after server startup.
+                # Authentication must fail closed without leaking parser or path
+                # details through an uncaught request-handler exception.
                 return False
             if scopes is None:
                 return False
@@ -273,7 +277,7 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 },
             )
 
-    def do_POST(self) -> None:
+    def _method_not_allowed(self) -> None:
         parsed = urlsplit(self.path)
         if parsed.path.startswith("/api/v1/"):
             client = self.client_address[0] if self.client_address else "unknown"
@@ -286,15 +290,36 @@ class DashboardRequestHandler(BaseHTTPRequestHandler):
                 return
             if not self._require_authorization():
                 return
-            if "overview:read" not in self.api_scopes:
-                self._send_json(HTTPStatus.FORBIDDEN, {
-                    "error": "forbidden", "message": "API key lacks the required scope"
-                })
-                return
         self._send_json(
             HTTPStatus.METHOD_NOT_ALLOWED,
             {"error": "method_not_allowed", "message": "dashboard API is read-only"},
         )
+
+    def do_POST(self) -> None:
+        self._method_not_allowed()
+
+    def do_PUT(self) -> None:
+        self._method_not_allowed()
+
+    def do_PATCH(self) -> None:
+        self._method_not_allowed()
+
+    def do_DELETE(self) -> None:
+        self._method_not_allowed()
+
+    def do_OPTIONS(self) -> None:
+        self._method_not_allowed()
+
+    def do_HEAD(self) -> None:
+        self._method_not_allowed()
+
+    def send_error(self, code, message=None, explain=None) -> None:
+        # BaseHTTPRequestHandler otherwise emits an unauthenticated HTML 501
+        # for arbitrary unsupported methods such as TRACE or custom verbs.
+        if code == HTTPStatus.NOT_IMPLEMENTED and urlsplit(getattr(self, "path", "")).path.startswith("/api/v1/"):
+            self._method_not_allowed()
+            return
+        super().send_error(code, message, explain)
 
     def log_message(self, format: str, *args: object) -> None:
         """Keep request logs concise and avoid default stderr noise."""
