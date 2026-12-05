@@ -58,7 +58,7 @@ def begin_store_transaction(
         {"version": 1, "transaction_id": transaction_id,
          "store": store_name, "event_type": event_type},
         sort_keys=True, separators=(",", ":"),
-    ).encode("utf-8") + b"\\n"
+    ).encode("utf-8") + b"\n"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(marker, flags, 0o600)
     try:
@@ -97,7 +97,7 @@ def mark_recovery_required(path: str | Path, store_name: str) -> None:
     try:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
-        payload = f"{store_name}: rollback failed; operator recovery required\\n".encode()
+        payload = f"{store_name}: rollback failed; operator recovery required\n".encode()
         os.write(fd, payload)
         os.fsync(fd)
     finally:
