@@ -196,3 +196,34 @@ approval process before clearing the marker. Never reconstruct or rewrite the
 audit hash chain. A hostile actor with write access to the store directory may
 still remove or forge marker files; restrictive directory permissions and
 protected backups remain essential.
+
+
+
+## Operator inspection of pending credential transactions
+
+Use the read-only inspection command before planning any recovery:
+
+    a-eval credential-recovery inspect --kind api-key --store .a-eval/api-keys.json
+    a-eval credential-recovery inspect --kind session --store .a-eval/sessions.json
+
+The command reads the pending marker and verifies the complete audit hash
+chain before correlating the marker's transaction identifier. It reports
+whether exactly one matching event exists, no event exists, multiple events
+exist, the event type differs, the audit chain is invalid, the marker is
+malformed, or the store is missing. A recovery-required marker takes
+precedence as an unresolved quarantine condition. The output is an allowlist
+of operational status fields; it never returns marker contents, credentials,
+token digests, or store records.
+
+Inspection is strictly read-only: it does not clear markers, alter credential
+stores, append audit events, restore backups, or infer whether a transaction
+should be committed or rolled back. A matching audit event is evidence of an
+event with the same transaction identifier, not proof that the current store
+contents are correct. A missing event is not permission to invent one.
+
+Do not resume service based only on this report. Keep the store quarantined
+until a separately approved recovery procedure validates a protected backup,
+compares the complete audit history, restores a consistent snapshot, records
+the operator action, and only then releases the guard. No marker-clear command
+is provided. Audit-chain corruption remains fail-closed and must never be
+repaired by rewriting or recomputing the chain.

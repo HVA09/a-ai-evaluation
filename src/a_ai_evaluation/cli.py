@@ -31,6 +31,7 @@ from .experiments import (
 from .governance import evaluate_security_governance
 from .incident_lifecycle import list_incident_cases, open_incident_case, transition_incident_case
 from .incidents import build_incident_report
+from .credential_recovery import inspect_credential_transaction
 from .rbac import ROLES
 from .security_alerts import evaluate_security_alerts
 from .sessions import create_session, list_sessions, revoke_session
@@ -114,6 +115,13 @@ def build_parser() -> argparse.ArgumentParser:
     governance.add_argument("--keys-store", type=Path, default=Path(".a-eval/api-keys.json"))
     governance.add_argument("--sessions-store", type=Path, default=Path(".a-eval/sessions.json"))
     governance.add_argument("--review-after-days", type=int, default=90)
+
+    credential_recovery = commands.add_parser("credential-recovery", help="inspect interrupted credential-store transactions (read-only)")
+    recovery_subcommands = credential_recovery.add_subparsers(dest="recovery_command", required=True)
+    recovery_inspect = recovery_subcommands.add_parser("inspect", help="correlate a pending marker with the verified audit trail")
+    recovery_inspect.add_argument("--store", type=Path, required=True, help="API-key or session store path")
+    recovery_inspect.add_argument("--kind", choices=("api-key", "session"), required=True)
+    recovery_inspect.add_argument("--audit-store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")))
 
     audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")
     audit_commands.add_argument("--store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")),
@@ -205,7 +213,7 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI; the original positional dataset validation remains supported."""
     raw_args = list(argv) if argv is not None else sys.argv[1:]
-    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit", "alerts", "incidents", "incident-cases", "governance"}
+    commands = {"validate", "datasets", "experiments", "dashboard", "dashboard-keys", "dashboard-sessions", "audit", "alerts", "incidents", "incident-cases", "governance", "credential-recovery"}
     if raw_args and raw_args[0] not in commands | {"-h", "--help"}:
         legacy = argparse.ArgumentParser(prog="a-eval")
         legacy.add_argument("dataset", type=Path, help="JSON dataset to validate")
@@ -230,6 +238,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             ))
         except (RuntimeError, OSError, TypeError, ValueError) as exc:
             parser.error(f"cannot generate security governance report: {exc}")
+        return 0
+
+    if args.command == "credential-recovery":
+        if args.recovery_command == "inspect":
+            try:
+                _json_print(inspect_credential_transaction(args.store, args.audit_store, store_name=args.kind))
+            except (RuntimeError, OSError, ValueError, TypeError) as exc:
+                parser.error(f"cannot inspect credential transaction: {exc}")
         return 0
 
     if args.command == "audit":
