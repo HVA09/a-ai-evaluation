@@ -22,8 +22,8 @@ from ._recovery import (
     mark_recovery_required,
 )
 from .api_keys import _LOCK as _API_KEYS_LOCK
-from .api_keys import _read as _read_api_keys_locked
 from .api_keys import _identify_api_key_locked
+from .api_keys import _read as _read_api_keys_locked
 from .audit import append_audit_event
 
 _LOCK = threading.RLock()
