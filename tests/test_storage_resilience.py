@@ -107,3 +107,79 @@ def test_audit_serializes_independent_process_appends(tmp_path):
     assert len(events) == count
     assert [event["sequence"] for event in events] == list(range(1, count + 1))
     assert verify_audit_log(target)["event_count"] == count
+
+
+def test_api_key_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypatch):
+    target = tmp_path / "keys.json"
+    audit = tmp_path / "audit.jsonl"
+    created = create_api_key(target, "before")
+    original = target.read_bytes()
+
+    def fail_audit(*_args, **_kwargs):
+        raise OSError("simulated audit failure")
+
+    monkeypatch.setattr(api_keys, "append_audit_event", fail_audit)
+    with pytest.raises(OSError, match="simulated audit failure"):
+        create_api_key(target, "after", audit_path=audit)
+    assert target.read_bytes() == original
+
+    with pytest.raises(OSError, match="simulated audit failure"):
+        api_keys.revoke_api_key(target, created["key_id"], audit_path=audit)
+    assert api_keys.authenticate_api_key(target, created["secret"]) is not None
+
+    with pytest.raises(OSError, match="simulated audit failure"):
+        api_keys.set_api_key_role(
+            target, created["key_id"], "admin", audit_path=audit
+        )
+    assert api_keys.list_api_keys(target)[0]["role"] == created["role"]
+    assert not audit.exists()
+
+
+def test_session_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypatch):
+    keys = tmp_path / "keys.json"
+    key = create_api_key(keys, "session-parent")
+    target = tmp_path / "sessions.json"
+    audit = tmp_path / "audit.jsonl"
+    created = create_session(target, keys, key["secret"], now=1000)
+    original = target.read_bytes()
+
+    def fail_audit(*_args, **_kwargs):
+        raise OSError("simulated audit failure")
+
+    monkeypatch.setattr(sessions, "append_audit_event", fail_audit)
+    with pytest.raises(OSError, match="simulated audit failure"):
+        create_session(target, keys, key["secret"], now=2000, audit_path=audit)
+    assert target.read_bytes() == original
+
+    with pytest.raises(OSError, match="simulated audit failure"):
+        sessions.revoke_session(
+            target, created["session_id"], audit_path=audit
+        )
+    assert sessions.authenticate_session(
+        target, keys, created["secret"], now=1001
+    ) is not None
+    assert not audit.exists()
+
+
+@pytest.mark.parametrize("module,field", [(api_keys, "keys"), (sessions, "sessions")])
+def test_atomic_store_fsync_failure_preserves_previous_file(
+    tmp_path, monkeypatch, module, field
+):
+    target = tmp_path / "fsync-store.json"
+    original = {"schema_version": "1.0", field: []}
+    replacement = {
+        "schema_version": "1.0",
+        field: [{"key_id" if field == "keys" else "session_id": "new"}],
+    }
+    module._write(target, original)
+    before = target.read_bytes()
+
+    def fail_fsync(_fd):
+        raise OSError("simulated fsync failure")
+
+    monkeypatch.setattr(module.os, "fsync", fail_fsync)
+    with pytest.raises(OSError, match="simulated fsync failure"):
+        module._write(target, replacement)
+    assert target.read_bytes() == before
+    assert json.loads(target.read_text()) == original
+    assert list(tmp_path.glob(".fsync-store.json.*")) == []
