@@ -534,3 +534,13 @@ def test_http_api_enforces_each_endpoint_scope_for_allow_and_deny(
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+
+def test_http_api_server_header_does_not_disclose_python_runtime(tmp_path):
+    registry, store = _seed(tmp_path)
+    with _api(registry, store) as base:
+        request = Request(f"{base}/healthz")
+        with urlopen(request) as response:
+            assert response.headers["Server"] == "a-ai-evaluation-dashboard/1.0"
+            assert "Python" not in response.headers["Server"]
