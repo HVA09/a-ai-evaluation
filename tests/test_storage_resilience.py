@@ -169,6 +169,7 @@ def test_session_mutations_fail_closed_after_audit_append_error(tmp_path, monkey
 
 def _leave_pending_transaction_after_process_exit(path):
     import os
+
     from a_ai_evaluation._recovery import begin_store_transaction
 
     begin_store_transaction(path, "api-key", "api_key.created")
