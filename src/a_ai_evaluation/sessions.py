@@ -141,47 +141,46 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
             raise ValueError("invalid or revoked API key")
         with _LOCK, file_lock(path):
             ensure_transaction_clear(target, "session")
-        existed = target.exists()
-        if existed:
-            data = _read(target)
-        else:
-            data = {"schema_version": SCHEMA_VERSION, "sessions": []}
-        original_data = copy.deepcopy(data)
-        session_id = secrets.token_hex(8)
-        record = {
-            "session_id": session_id, "key_id": identity["key_id"],
-            "token_sha256": _digest(secret), "scopes": identity["scopes"],
-            "created_at": timestamp, "expires_at": timestamp + ttl_seconds,
-            "revoked": False,
-        }
-        data["sessions"].append(record)
-        if audit_path is None:
-            _write(target, data)
-        else:
-            transaction_id = begin_store_transaction(target, "session", "session.created")
-            _write(target, data)
-            try:
-                append_audit_event(audit_path, "session.created", actor="local_cli",
-                                   details={"session_id": session_id, "key_id": identity["key_id"],
-                                            "expires_at": timestamp + ttl_seconds, "transaction_id": transaction_id})
-            except Exception:
+            existed = target.exists()
+            if existed:
+                data = _read(target)
+            else:
+                data = {"schema_version": SCHEMA_VERSION, "sessions": []}
+            original_data = copy.deepcopy(data)
+            session_id = secrets.token_hex(8)
+            record = {
+                "session_id": session_id, "key_id": identity["key_id"],
+                "token_sha256": _digest(secret), "scopes": identity["scopes"],
+                "created_at": timestamp, "expires_at": timestamp + ttl_seconds,
+                "revoked": False,
+            }
+            data["sessions"].append(record)
+            if audit_path is None:
+                _write(target, data)
+            else:
+                transaction_id = begin_store_transaction(target, "session", "session.created")
+                _write(target, data)
                 try:
-                    if existed:
-                        _write(target, original_data)
-                    else:
-                        target.unlink(missing_ok=True)
-                except Exception as rollback_error:
-                    mark_recovery_required(target, "session")
-                    raise RuntimeError("session store rollback failed; store quarantined") from rollback_error
-                # Keep pending: append may have reached disk before fsync failed.
-                raise
-            finish_store_transaction(target)
+                    append_audit_event(audit_path, "session.created", actor="local_cli",
+                                       details={"session_id": session_id, "key_id": identity["key_id"],
+                                                "expires_at": timestamp + ttl_seconds, "transaction_id": transaction_id})
+                except Exception:
+                    try:
+                        if existed:
+                            _write(target, original_data)
+                        else:
+                            target.unlink(missing_ok=True)
+                    except Exception as rollback_error:
+                        mark_recovery_required(target, "session")
+                        raise RuntimeError("session store rollback failed; store quarantined") from rollback_error
+                    # Keep pending: append may have reached disk before fsync failed.
+                    raise
+                finish_store_transaction(target)
     return {
         "session_id": session_id, "secret": secret, "key_id": identity["key_id"],
         "scopes": identity["scopes"], "created_at": timestamp,
         "expires_at": timestamp + ttl_seconds,
     }
-
 
 def authenticate_session(path: str | Path, api_keys_file: str | Path, supplied: str,
                          *, now: float | None = None) -> list[str] | None:
