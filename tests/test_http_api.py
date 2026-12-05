@@ -14,6 +14,8 @@ from a_ai_evaluation import (
     register_dataset,
     run_registered_benchmark,
 )
+from a_ai_evaluation.api_keys import create_api_key
+from a_ai_evaluation.sessions import create_session
 from a_ai_evaluation.http_api import (
     TOKEN_ENV,
     TOKEN_FILE_ENV,
@@ -330,3 +332,147 @@ def test_http_api_fails_closed_when_audit_log_is_tampered(tmp_path):
         server.shutdown()
         server.server_close()
         thread.join(timeout=2)
+
+
+
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE", "OPTIONS", "TRACE"])
+def test_http_api_rejects_all_non_get_methods_consistently(tmp_path, method):
+    registry, store = _seed(tmp_path)
+    with _api(registry, store) as base:
+        request = Request(
+            f"{base}/api/v1/overview",
+            headers={"Authorization": f"Bearer {TEST_TOKEN}"},
+            method=method,
+        )
+        with pytest.raises(HTTPError) as rejected:
+            urlopen(request)
+        assert rejected.value.code == 405
+        payload = json.loads(rejected.value.read())
+        assert payload == {
+            "error": "method_not_allowed",
+            "message": "dashboard API is read-only",
+        }
+
+
+def test_http_api_rejects_unauthenticated_non_get_method(tmp_path):
+    registry, store = _seed(tmp_path)
+    with _api(registry, store) as base:
+        request = Request(f"{base}/api/v1/overview", method="PUT")
+        with pytest.raises(HTTPError) as rejected:
+            urlopen(request)
+        assert rejected.value.code == 401
+        assert json.loads(rejected.value.read())["error"] == "unauthorized"
+
+
+def test_http_api_non_get_with_unrelated_scope_returns_method_not_allowed(tmp_path):
+    keys = tmp_path / "keys.json"
+    key = create_api_key(keys, "datasets-reader", ["datasets:read"])
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        make_dashboard_handler(
+            tmp_path / "datasets", tmp_path / "experiments", api_keys_file=keys
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = Request(
+            f"http://127.0.0.1:{server.server_port}/api/v1/overview",
+            headers={"Authorization": f"Bearer {key['secret']}"},
+            method="POST",
+        )
+        with pytest.raises(HTTPError) as rejected:
+            urlopen(request)
+        assert rejected.value.code == 405
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+@pytest.mark.parametrize("credential_kind", ["api_key", "session"])
+def test_http_api_fails_closed_for_malformed_credential_store(tmp_path, credential_kind):
+    keys = tmp_path / "keys.json"
+    key = create_api_key(keys, "dashboard-reader", ["overview:read"])
+    sessions = tmp_path / "sessions.json"
+    if credential_kind == "api_key":
+        keys.write_text('{"schema_version":"1.0","keys":[null]}', encoding="utf-8")
+        token = key["secret"]
+    else:
+        session = create_session(sessions, keys, key["secret"])
+        sessions.write_text('{"schema_version":"1.0","sessions":[null]}', encoding="utf-8")
+        token = session["secret"]
+
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        make_dashboard_handler(
+            tmp_path / "datasets", tmp_path / "experiments",
+            api_keys_file=keys, sessions_file=sessions,
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = Request(
+            f"http://127.0.0.1:{server.server_port}/api/v1/overview",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        with pytest.raises(HTTPError) as rejected:
+            urlopen(request)
+        assert rejected.value.code == 401
+        payload = json.loads(rejected.value.read())
+        assert payload == {
+            "error": "unauthorized",
+            "message": "valid bearer token required",
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_http_api_does_not_log_audit_exception_details(tmp_path, caplog, monkeypatch):
+    import logging
+    import a_ai_evaluation.http_api as http_api
+
+    registry, store = _seed(tmp_path)
+    private_path = str(tmp_path / "private-secret-location")
+    def fail_audit(*args, **kwargs):
+        raise OSError(f"cannot write {private_path}")
+
+    monkeypatch.setattr(http_api, "append_audit_event", fail_audit)
+    caplog.set_level(logging.ERROR, logger="a_ai_evaluation.dashboard.audit")
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        make_dashboard_handler(
+            registry, store, api_token=TEST_TOKEN, audit_file=tmp_path / "audit.jsonl"
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        with pytest.raises(HTTPError) as rejected:
+            _get(f"http://127.0.0.1:{server.server_port}", "/api/v1/overview")
+        assert rejected.value.code == 503
+        assert json.loads(rejected.value.read())["error"] == "audit_unavailable"
+        assert "dashboard_audit_write_failed" in caplog.text
+        assert private_path not in caplog.text
+        assert "Traceback" not in caplog.text
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
+
+
+def test_http_api_head_error_has_no_response_body(tmp_path):
+    registry, store = _seed(tmp_path)
+    with _api(registry, store) as base:
+        request = Request(
+            f"{base}/api/v1/overview",
+            headers={"Authorization": f"Bearer {TEST_TOKEN}"},
+            method="HEAD",
+        )
+        with pytest.raises(HTTPError) as rejected:
+            urlopen(request)
+        assert rejected.value.code == 405
+        assert rejected.value.read() == b""
