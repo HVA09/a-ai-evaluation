@@ -174,3 +174,48 @@ def test_restore_validates_and_restores_session_store(tmp_path):
     assert not marker.exists()
     event = read_audit_events(audit)[0]
     assert event["details"]["store"] == "session"
+
+
+
+@pytest.mark.parametrize("failed_sync", [3, 4])
+def test_marker_release_fsync_failure_restores_fail_closed_guard(
+    tmp_path, monkeypatch, failed_sync
+):
+    import a_ai_evaluation.credential_store_recovery as recovery
+    from a_ai_evaluation.api_keys import authenticate_api_key
+
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\n')
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    real_fsync_parent = recovery._fsync_parent
+    calls = 0
+
+    def fail_selected_sync(path):
+        nonlocal calls
+        calls += 1
+        if calls == failed_sync:
+            raise OSError("simulated marker directory fsync failure")
+        return real_fsync_parent(path)
+
+    monkeypatch.setattr(recovery, "_fsync_parent", fail_selected_sync)
+    with pytest.raises(OSError, match="marker directory fsync failure"):
+        recovery.restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="operator", confirm=True,
+        )
+
+    assert marker.exists() or _marker(store).exists()
+    with pytest.raises(RuntimeError, match="interrupted transaction|quarantined"):
+        authenticate_api_key(store, "not-a-real-secret")
+
+    monkeypatch.setattr(recovery, "_fsync_parent", real_fsync_parent)
+    result = recovery.restore_credential_store(
+        store, backup, audit, store_name="api-key",
+        expected_transaction_id="a" * 32, actor="operator", confirm=True,
+    )
+    assert result["status"] == "restored"
+    assert not marker.exists()
+    assert not _marker(store).exists()
+    assert len(read_audit_events(audit)) == 1
