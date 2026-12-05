@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ._file_lock import file_lock
+from ._recovery import ensure_recovery_clear, mark_recovery_required
 from .audit import append_audit_event
 from .rbac import READ_SCOPES, ROLES, SCOPES, role_for_scopes, role_scopes, validate_role_scopes
 
@@ -27,6 +28,7 @@ def _digest(secret: str) -> str:
 
 def _read(path: str | Path) -> dict:
     target = Path(path).expanduser()
+    ensure_recovery_clear(target, "API key")
     if target.is_symlink():
         raise RuntimeError("API key store must not be a symbolic link")
     try:
@@ -86,6 +88,7 @@ def _fsync_directory(directory: Path) -> None:
 
 def _write(path: str | Path, data: dict, *, create: bool = False) -> None:
     target = Path(path).expanduser()
+    ensure_recovery_clear(target, "API key")
     target.parent.mkdir(parents=True, exist_ok=True)
     encoded = json.dumps(data, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n"
     fd, temp_name = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
@@ -149,10 +152,14 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
                                    details={"key_id": key_id, "name": name.strip(), "role": role,
                                             "scopes": sorted(selected)})
             except Exception:
-                if existed:
-                    _write(target, original_data)
-                else:
-                    target.unlink(missing_ok=True)
+                try:
+                    if existed:
+                        _write(target, original_data)
+                    else:
+                        target.unlink(missing_ok=True)
+                except Exception as rollback_error:
+                    mark_recovery_required(target, "api-key")
+                    raise RuntimeError("API key store rollback failed; store quarantined") from rollback_error
                 raise
     return {"key_id": key_id, "name": name.strip(), "secret": secret, "role": role, "scopes": sorted(selected)}
 
@@ -180,7 +187,11 @@ def revoke_api_key(path: str | Path, key_id: str, *, audit_path: str | Path | No
                 append_audit_event(audit_path, "api_key.revoked", actor="local_cli",
                                    details={"key_id": key_id, "role": safe_record.get("role")})
             except Exception:
-                _write(path, original_data)
+                try:
+                    _write(path, original_data)
+                except Exception as rollback_error:
+                    mark_recovery_required(path, "api-key")
+                    raise RuntimeError("API key store rollback failed; store quarantined") from rollback_error
                 raise
         return safe_record
 
@@ -209,7 +220,11 @@ def set_api_key_role(path: str | Path, key_id: str, role: str,
                 append_audit_event(audit_path, "api_key.role_changed", actor="local_cli",
                                    details={"key_id": key_id, "old_role": old_role, "new_role": role})
             except Exception:
-                _write(path, original_data)
+                try:
+                    _write(path, original_data)
+                except Exception as rollback_error:
+                    mark_recovery_required(path, "api-key")
+                    raise RuntimeError("API key store rollback failed; store quarantined") from rollback_error
                 raise
         return safe_record
 
