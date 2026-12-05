@@ -21,7 +21,7 @@ from ._recovery import (
     finish_store_transaction,
     mark_recovery_required,
 )
-from .api_keys import identify_api_key, list_api_keys
+from .api_keys import _LOCK as _API_KEYS_LOCK, _identify_api_key_locked, list_api_keys
 from .audit import append_audit_event
 
 _LOCK = threading.RLock()
@@ -129,14 +129,18 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
                    audit_path: str | Path | None = None) -> dict:
     if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or not 60 <= ttl_seconds <= MAX_TTL_SECONDS:
         raise ValueError("session TTL must be between 60 seconds and 30 days")
-    identity = identify_api_key(api_keys_file, api_key)
-    if identity is None:
-        raise ValueError("invalid or revoked API key")
     timestamp = time.time() if now is None else now
     secret = "aesess_" + secrets.token_urlsafe(36)
     target = Path(path).expanduser()
-    with _LOCK, file_lock(path):
-        ensure_transaction_clear(target, "session")
+    # Lock order is always API-key store, then session store. Holding the parent
+    # lock through session publication prevents a revoke/role change from
+    # slipping between identity validation and creation of a now-invalid session.
+    with _API_KEYS_LOCK, file_lock(api_keys_file):
+        identity = _identify_api_key_locked(api_keys_file, api_key)
+        if identity is None:
+            raise ValueError("invalid or revoked API key")
+        with _LOCK, file_lock(path):
+            ensure_transaction_clear(target, "session")
         existed = target.exists()
         if existed:
             data = _read(target)
