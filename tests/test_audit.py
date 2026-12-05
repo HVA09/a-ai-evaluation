@@ -129,39 +129,44 @@ def test_audit_cli_verifies_and_lists_events(tmp_path, monkeypatch, capsys):
     assert created["secret"] not in json.dumps(events)
 
 
-def test_api_key_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypatch):
+def test_api_key_mutations_roll_back_and_quarantine_when_audit_append_fails(tmp_path, monkeypatch):
     keys = tmp_path / "keys.json"
     key = create_api_key(keys, "rollback-test", role="admin")
     original = keys.read_text()
+
     def fail_audit(*_args, **_kwargs):
         raise RuntimeError("audit unavailable")
+
     monkeypatch.setattr(api_keys, "append_audit_event", fail_audit)
     with pytest.raises(RuntimeError, match="audit unavailable"):
         revoke_api_key(keys, key["key_id"], audit_path=tmp_path / "audit.jsonl")
     assert keys.read_text() == original
-    with pytest.raises(RuntimeError, match="audit unavailable"):
+    assert (tmp_path / ".keys.json.transaction-pending").exists()
+    with pytest.raises(RuntimeError, match="interrupted transaction"):
+        api_keys.list_api_keys(keys)
+    with pytest.raises(RuntimeError, match="interrupted transaction"):
         set_api_key_role(keys, key["key_id"], "viewer", audit_path=tmp_path / "audit.jsonl")
-    assert keys.read_text() == original
-    with pytest.raises(RuntimeError, match="audit unavailable"):
-        create_api_key(keys, "must-not-persist", role="viewer", audit_path=tmp_path / "audit.jsonl")
-    assert keys.read_text() == original
 
 
-def test_session_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypatch):
+def test_session_mutations_roll_back_and_quarantine_when_audit_append_fails(tmp_path, monkeypatch):
     keys = tmp_path / "keys.json"
     sessions = tmp_path / "sessions.json"
     key = create_api_key(keys, "session-rollback", role="admin")
     session = create_session(sessions, keys, key["secret"], now=1000)
     original = sessions.read_text()
+
     def fail_audit(*_args, **_kwargs):
         raise RuntimeError("audit unavailable")
+
     monkeypatch.setattr(sessions_module, "append_audit_event", fail_audit)
     with pytest.raises(RuntimeError, match="audit unavailable"):
         revoke_session(sessions, session["session_id"], audit_path=tmp_path / "audit.jsonl")
     assert sessions.read_text() == original
-    with pytest.raises(RuntimeError, match="audit unavailable"):
+    assert (tmp_path / ".sessions.json.transaction-pending").exists()
+    with pytest.raises(RuntimeError, match="interrupted transaction"):
+        sessions_module.list_sessions(sessions)
+    with pytest.raises(RuntimeError, match="interrupted transaction"):
         create_session(sessions, keys, key["secret"], audit_path=tmp_path / "audit.jsonl", now=2000)
-    assert sessions.read_text() == original
 
 
 def test_audit_cli_verifies_and_lists_only_verified_events(tmp_path, capsys):
