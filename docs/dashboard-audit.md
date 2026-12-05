@@ -52,11 +52,14 @@ rewrite the entire file can recompute the chain. It is not digitally signed
 and does not replace a remote append-only collector, protected backups, or
 filesystem access controls.
 
-The current implementation serializes appends within one Python process and
-fsyncs each event. Concurrent thread appends are tested for sequence and chain
-integrity. Do not share one audit file across multiple independent processes
-or hosts. Export verified events to a separately controlled retention system
-for multi-process or production deployments.
+The implementation serializes audit verification, reads, and appends
+with both a process-local re-entrant lock and a sibling operating-system
+advisory lock. Concurrent thread and independent-process appends are tested
+for sequence and chain integrity. This protocol coordinates cooperating
+processes on a supported local filesystem; it is not a multi-host or
+distributed locking service. Do not share one audit file across hosts, NFS,
+or cloud-synchronized folders. Export verified events to a separately
+controlled retention system for production or multi-host deployments.
 
 When the HTTP server is configured with an audit destination, it fails closed
 with HTTP 503 if the audit file cannot be verified or written. This prevents
