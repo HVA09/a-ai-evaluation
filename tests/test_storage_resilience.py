@@ -183,3 +183,63 @@ def test_atomic_store_fsync_failure_preserves_previous_file(
     assert target.read_bytes() == before
     assert json.loads(target.read_text()) == original
     assert list(tmp_path.glob(".fsync-store.json.*")) == []
+
+
+def test_api_key_store_is_quarantined_when_audit_rollback_fails(tmp_path, monkeypatch):
+    target = tmp_path / "keys.json"
+    created = create_api_key(target, "rollback-test")
+    real_write = api_keys._write
+    calls = 0
+
+    def fail_rollback(path, data, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated rollback write failure")
+        return real_write(path, data, **kwargs)
+
+    monkeypatch.setattr(api_keys, "_write", fail_rollback)
+    monkeypatch.setattr(
+        api_keys, "append_audit_event",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("audit unavailable")),
+    )
+    with pytest.raises(RuntimeError, match="rollback failed"):
+        api_keys.revoke_api_key(target, created["key_id"], audit_path=tmp_path / "audit.jsonl")
+    assert (tmp_path / ".keys.json.recovery-required").exists()
+    with pytest.raises(RuntimeError, match="quarantined"):
+        api_keys.list_api_keys(target)
+    with pytest.raises(RuntimeError, match="quarantined"):
+        api_keys.authenticate_api_key(target, created["secret"])
+
+
+def test_session_store_is_quarantined_when_audit_rollback_fails(tmp_path, monkeypatch):
+    keys = tmp_path / "keys.json"
+    key = create_api_key(keys, "session-parent")
+    target = tmp_path / "sessions.json"
+    created = create_session(target, keys, key["secret"], now=1000)
+    real_write = sessions._write
+    calls = 0
+
+    def fail_rollback(path, data):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("simulated rollback write failure")
+        return real_write(path, data)
+
+    monkeypatch.setattr(sessions, "_write", fail_rollback)
+    monkeypatch.setattr(
+        sessions, "append_audit_event",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(OSError("audit unavailable")),
+    )
+    with pytest.raises(RuntimeError, match="rollback failed"):
+        sessions.revoke_session(
+            target, created["session_id"], audit_path=tmp_path / "audit.jsonl"
+        )
+    assert (tmp_path / ".sessions.json.recovery-required").exists()
+    with pytest.raises(RuntimeError, match="quarantined"):
+        sessions.list_sessions(target)
+    with pytest.raises(RuntimeError, match="quarantined"):
+        sessions.authenticate_session(
+            target, keys, created["secret"], now=1001
+        )
