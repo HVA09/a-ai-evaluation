@@ -63,7 +63,7 @@ def begin_store_transaction(
         },
         sort_keys=True,
         separators=(",", ":"),
-    ).encode("utf-8") + b"\\n"
+    ).encode("utf-8") + b"\n"
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(marker, flags, 0o600)
     try:
@@ -145,7 +145,7 @@ def mark_recovery_required(path: str | Path, store_name: str) -> None:
         if hasattr(os, "fchmod"):
             os.fchmod(fd, 0o600)
         remaining = memoryview(
-            f"{store_name}: rollback failed; operator recovery required\\n".encode()
+            f"{store_name}: rollback failed; operator recovery required\n".encode()
         )
         while remaining:
             written = os.write(fd, remaining)
