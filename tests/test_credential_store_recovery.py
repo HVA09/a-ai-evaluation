@@ -476,7 +476,7 @@ def test_concurrent_restore_attempts_serialize_and_emit_one_recovery_event(tmp_p
         assert process.exitcode == 0
     assert sum(outcome[0] == "restored" for outcome in outcomes) == 1
     assert sum(outcome[0] == "RuntimeError" for outcome in outcomes) == 1
-    assert "pending transaction marker is required" in next(
+    assert "pending transaction marker is no longer present" in next(
         outcome[1] for outcome in outcomes if outcome[0] == "RuntimeError"
     )
     events = read_audit_events(audit)
