@@ -38,6 +38,58 @@ def test_session_requires_active_parent_key(tmp_path):
     assert authenticate_session(sessions, keys, session["secret"]) is None
 
 
+def test_session_creation_serializes_with_parent_key_revocation(tmp_path, monkeypatch):
+    import a_ai_evaluation.sessions as session_module
+
+    keys = tmp_path / "keys.json"
+    sessions = tmp_path / "sessions.json"
+    key = create_api_key(keys, "web-app", ["overview:read"])
+    identity_read = threading.Event()
+    allow_session_write = threading.Event()
+    revoke_started = threading.Event()
+    revoke_finished = threading.Event()
+    original_lookup = session_module._identify_api_key_locked
+    created = []
+
+    def paused_lookup(path, supplied):
+        identity = original_lookup(path, supplied)
+        identity_read.set()
+        assert allow_session_write.wait(timeout=3)
+        return identity
+
+    def create():
+        created.append(create_session(sessions, keys, key["secret"]))
+
+    def revoke():
+        revoke_started.set()
+        revoke_api_key(keys, key["key_id"])
+        revoke_finished.set()
+
+    monkeypatch.setattr(session_module, "_identify_api_key_locked", paused_lookup)
+    creator = threading.Thread(target=create)
+    revoker = threading.Thread(target=revoke)
+    creator.start()
+    try:
+        assert identity_read.wait(timeout=3)
+        revoker.start()
+        assert revoke_started.wait(timeout=3)
+        # The revoker cannot pass the parent-key lock while the session
+        # transaction is paused between identity validation and publication.
+        assert not revoke_finished.wait(timeout=0.1)
+    finally:
+        allow_session_write.set()
+        creator.join(timeout=3)
+        if revoker.ident is not None:
+            revoker.join(timeout=3)
+
+    assert not creator.is_alive()
+    assert not revoker.is_alive()
+    assert len(created) == 1
+    assert revoke_finished.is_set()
+    # Creation linearizes first; revocation then invalidates the new session.
+    assert authenticate_session(sessions, keys, created[0]["secret"]) is None
+
+
 def test_session_rejects_invalid_ttl_and_api_key(tmp_path):
     keys = tmp_path / "keys.json"
     sessions = tmp_path / "sessions.json"
