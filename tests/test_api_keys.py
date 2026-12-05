@@ -19,16 +19,6 @@ def _revoke_key_after_barrier(path, key_id, start):
     start.wait(timeout=5)
     revoke_api_key(path, key_id)
 
-import pytest
-
-from a_ai_evaluation.api_keys import (
-    authenticate_api_key,
-    create_api_key,
-    list_api_keys,
-    revoke_api_key,
-)
-from a_ai_evaluation.http_api import make_dashboard_handler
-
 
 def test_concurrent_process_revocations_do_not_lose_updates(tmp_path):
     from multiprocessing import Event, Process
