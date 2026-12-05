@@ -135,3 +135,19 @@ def test_dashboard_rejects_key_store_without_active_keys(tmp_path, monkeypatch):
     monkeypatch.setenv(API_KEYS_FILE_ENV, str(path))
     with pytest.raises(RuntimeError, match="no active keys"):
         serve_dashboard(tmp_path / "datasets", tmp_path / "experiments")
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"schema_version":"1.0","schema_version":"1.0","keys":[]}',
+        '{"schema_version":"1.0","keys":[{"key_id":"one","key_id":"two"}]}',
+    ],
+)
+def test_api_key_store_rejects_duplicate_json_object_keys(tmp_path, raw):
+    path = tmp_path / "keys.json"
+    path.write_text(raw, encoding="utf-8")
+
+    with pytest.raises(RuntimeError, match="malformed"):
+        list_api_keys(path)
+    assert authenticate_api_key(path, "not-a-real-secret") is None
