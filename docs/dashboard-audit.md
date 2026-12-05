@@ -247,6 +247,8 @@ chain. Backups larger than 16 MiB are rejected. Duplicate JSON keys, invalid
 constants, unsupported schemas, and malformed records are rejected. The
 backup is validated before the live store is replaced.
 
+Before recovery, the command also rejects path-name collisions and existing hard-link aliases among the live store, backup, and audit log (using filesystem device/inode identity). This prevents distinct path strings from silently referring to the same existing file. It is not protection against a hostile process that can replace parent-directory entries between validation and later opens; keep the containing directories writable only by the trusted operator/service account and do not treat this as a defense against a compromised filesystem namespace.
+
 The restore replaces the complete selected store; it does not merge records
 or infer which individual credentials should survive. Operators must choose
 a protected backup whose point-in-time contents are appropriate for the
