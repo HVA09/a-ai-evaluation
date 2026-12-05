@@ -216,11 +216,11 @@ def revoke_session(path: str | Path, session_id: str, *,
         if audit_path is None:
             _write(path, data)
         else:
-            begin_store_transaction(path, "session", "session.revoked")
+            transaction_id = begin_store_transaction(path, "session", "session.revoked")
             _write(path, data)
             try:
                 append_audit_event(audit_path, "session.revoked", actor="local_cli",
-                                   details={"session_id": session_id, "key_id": safe_record["key_id"]})
+                                   details={"session_id": session_id, "key_id": safe_record["key_id"], "transaction_id": transaction_id})
             except Exception:
                 try:
                     _write(path, original_data)
