@@ -145,6 +145,16 @@ def _release_recovery_markers(
             ) from marker_error
         raise
 
+def _same_existing_file(left: Path, right: Path) -> bool:
+    """Detect hard-link aliases as well as equal/resolved path names."""
+    try:
+        left_info = left.stat()
+        right_info = right.stat()
+    except FileNotFoundError:
+        return False
+    return (left_info.st_dev, left_info.st_ino) == (right_info.st_dev, right_info.st_ino)
+
+
 def restore_credential_store(
     store_path: str | Path,
     backup_path: str | Path,
@@ -173,9 +183,16 @@ def restore_credential_store(
     resolved_target = target.resolve()
     resolved_backup = backup.resolve()
     resolved_audit = audit.resolve()
-    if resolved_target == resolved_backup:
+    if (
+        resolved_target == resolved_backup
+        or _same_existing_file(target, backup)
+    ):
         raise ValueError("backup and live store must be different files")
-    if resolved_audit in {resolved_target, resolved_backup}:
+    if (
+        resolved_audit in {resolved_target, resolved_backup}
+        or _same_existing_file(audit, target)
+        or _same_existing_file(audit, backup)
+    ):
         raise ValueError("audit log, backup, and live store must be different files")
     if target.is_symlink():
         raise RuntimeError("credential store must not be a symbolic link")
