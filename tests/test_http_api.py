@@ -477,3 +477,60 @@ def test_http_api_head_error_has_no_response_body(tmp_path):
             urlopen(request)
         assert rejected.value.code == 405
         assert rejected.value.read() == b""
+
+
+
+@pytest.mark.parametrize(
+    "path,required_scope",
+    [
+        ("/api/v1/overview", "overview:read"),
+        ("/api/v1/datasets", "datasets:read"),
+        ("/api/v1/experiments", "experiments:read"),
+        ("/api/v1/compare?ids=baseline,candidate", "compare:read"),
+        ("/api/v1/rank?ids=baseline,candidate", "rank:read"),
+        (
+            "/api/v1/regression?baseline_id=baseline&candidate_id=candidate",
+            "regression:read",
+        ),
+    ],
+)
+def test_http_api_enforces_each_endpoint_scope_for_allow_and_deny(
+    tmp_path, path, required_scope
+):
+    registry, store = _seed(tmp_path)
+    keys = tmp_path / "keys.json"
+    allowed = create_api_key(keys, "allowed", [required_scope])
+    unrelated_scope = "datasets:read" if required_scope != "datasets:read" else "overview:read"
+    denied = create_api_key(keys, "denied", [unrelated_scope])
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0),
+        make_dashboard_handler(
+            registry, store, api_keys_file=keys,
+        ),
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    try:
+        request = Request(
+            f"{base}{path}",
+            headers={"Authorization": f"Bearer {allowed['secret']}"},
+        )
+        with urlopen(request) as response:
+            assert response.status == 200
+
+        request = Request(
+            f"{base}{path}",
+            headers={"Authorization": f"Bearer {denied['secret']}"},
+        )
+        with pytest.raises(HTTPError) as forbidden:
+            urlopen(request)
+        assert forbidden.value.code == 403
+        assert json.loads(forbidden.value.read()) == {
+            "error": "forbidden",
+            "message": "API key lacks the required scope",
+        }
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=2)
