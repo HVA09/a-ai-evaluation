@@ -11,9 +11,9 @@ import os
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from ._file_lock import file_lock
-from typing import Any
 
 GENESIS_HASH = "0" * 64
 _LOCK = threading.RLock()
