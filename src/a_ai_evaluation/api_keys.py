@@ -231,11 +231,11 @@ def set_api_key_role(path: str | Path, key_id: str, role: str,
         if audit_path is None:
             _write(path, data)
         else:
-            begin_store_transaction(path, "api-key", "api_key.role_changed")
+            transaction_id = begin_store_transaction(path, "api-key", "api_key.role_changed")
             _write(path, data)
             try:
                 append_audit_event(audit_path, "api_key.role_changed", actor="local_cli",
-                                   details={"key_id": key_id, "old_role": old_role, "new_role": role})
+                                   details={"key_id": key_id, "old_role": old_role, "new_role": role, "transaction_id": transaction_id})
             except Exception:
                 try:
                     _write(path, original_data)
