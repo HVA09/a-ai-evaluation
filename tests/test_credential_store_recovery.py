@@ -793,7 +793,8 @@ def test_hard_process_exit_at_restore_boundaries_fails_closed_and_retries(
         store = tmp_path / "keys.json"
         store.write_text('{"schema_version":"1.0","keys":[]}\\n')
         backup = _api_backup(tmp_path / "backup.json")
-        blocked = lambda: authenticate_api_key(store, "not-a-real-secret")
+        def blocked():
+            return authenticate_api_key(store, "not-a-real-secret")
         pending = _pending(store, kind=kind)
     else:
         keys = tmp_path / "parent-keys.json"
@@ -802,11 +803,14 @@ def test_hard_process_exit_at_restore_boundaries_fails_closed_and_retries(
         session = create_session(store, keys, parent["secret"], now=1000)
         backup = tmp_path / "sessions-backup.json"
         backup.write_bytes(store.read_bytes())
-        blocked = lambda: authenticate_session(store, keys, session["secret"], now=1001)
+        def blocked():
+            return authenticate_session(store, keys, session["secret"], now=1001)
         pending = _pending(store, kind=kind, event="session.revoked")
     original = store.read_bytes()
-    process = Process(target=_crash_during_restore,
-        args=((str(store), str(backup), str(audit), kind, stage),))
+    process = Process(
+        target=_crash_during_restore,
+        args=((str(store), str(backup), str(audit), kind, stage),),
+    )
     process.start()
     process.join(timeout=15)
     if process.is_alive():
@@ -823,8 +827,10 @@ def test_hard_process_exit_at_restore_boundaries_fails_closed_and_retries(
     else:
         assert store.read_bytes() != original
     # A successful retry proves the OS released the advisory lock on process death.
-    result = restore_credential_store(store, backup, audit, store_name=kind,
-        expected_transaction_id="a" * 32, actor="retry-operator", confirm=True)
+    result = restore_credential_store(
+        store, backup, audit, store_name=kind,
+        expected_transaction_id="a" * 32, actor="retry-operator", confirm=True,
+    )
     assert result["status"] == "restored"
     assert not pending.exists()
     assert not _marker(store).exists()
