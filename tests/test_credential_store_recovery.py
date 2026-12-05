@@ -219,3 +219,61 @@ def test_marker_release_fsync_failure_restores_fail_closed_guard(
     assert not marker.exists()
     assert not _marker(store).exists()
     assert len(read_audit_events(audit)) == 1
+
+
+
+def _crash_after_recovery_audit_before_marker_release(args):
+    import os
+    from pathlib import Path
+
+    from a_ai_evaluation._recovery import _transaction_marker
+    from a_ai_evaluation.credential_store_recovery import restore_credential_store
+
+    store, backup, audit = args
+    pending = _transaction_marker(store)
+    original_unlink = Path.unlink
+
+    def exit_before_pending_unlink(path, *unlink_args, **unlink_kwargs):
+        if path == pending:
+            os._exit(73)
+        return original_unlink(path, *unlink_args, **unlink_kwargs)
+
+    Path.unlink = exit_before_pending_unlink
+    restore_credential_store(
+        store, backup, audit, store_name="api-key",
+        expected_transaction_id="a" * 32, actor="crash-test", confirm=True,
+    )
+
+
+def test_process_crash_after_recovery_audit_keeps_store_quarantined(tmp_path):
+    from multiprocessing import Process
+
+    from a_ai_evaluation.api_keys import authenticate_api_key
+
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\n')
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+
+    process = Process(
+        target=_crash_after_recovery_audit_before_marker_release,
+        args=((str(store), str(backup), str(audit)),),
+    )
+    process.start()
+    process.join(timeout=10)
+
+    assert process.exitcode == 73
+    assert marker.exists()
+    assert len(read_audit_events(audit)) == 1
+    with pytest.raises(RuntimeError, match="interrupted transaction"):
+        authenticate_api_key(store, "not-a-real-secret")
+
+    result = restore_credential_store(
+        store, backup, audit, store_name="api-key",
+        expected_transaction_id="a" * 32, actor="retry-operator", confirm=True,
+    )
+    assert result["status"] == "restored"
+    assert len(read_audit_events(audit)) == 1
+    assert not marker.exists()
+    assert not _marker(store).exists()
