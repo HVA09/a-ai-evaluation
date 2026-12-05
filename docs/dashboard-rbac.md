@@ -49,3 +49,13 @@ rank, or run regression checks; evaluators can perform all read-only analysis;
 administrators receive those same read permissions plus the two explicit
 administrative capability labels. Administration is local-only and does not
 make the loopback HTTP API remotely accessible.
+
+
+## Strict credential-store JSON parsing
+
+API-key and session stores reject duplicate object keys at every nesting
+level, as well as non-standard JSON constants. This avoids ambiguous
+interpretation of credential identity, role, scopes, revocation state, and
+session expiry when a store is manually edited or tampered with. A malformed
+store fails closed; it must be restored from a verified protected backup
+through the documented recovery procedure rather than edited in place.
