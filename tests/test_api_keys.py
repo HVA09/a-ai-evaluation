@@ -150,4 +150,5 @@ def test_api_key_store_rejects_duplicate_json_object_keys(tmp_path, raw):
 
     with pytest.raises(RuntimeError, match="malformed"):
         list_api_keys(path)
-    assert authenticate_api_key(path, "not-a-real-secret") is None
+    with pytest.raises(RuntimeError, match="malformed"):
+        authenticate_api_key(path, "not-a-real-secret")
