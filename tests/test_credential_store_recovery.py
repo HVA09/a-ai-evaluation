@@ -277,3 +277,51 @@ def test_process_crash_after_recovery_audit_keeps_store_quarantined(tmp_path):
     assert len(read_audit_events(audit)) == 1
     assert not marker.exists()
     assert not _marker(store).exists()
+
+
+
+def test_session_authentication_stays_blocked_after_marker_release_fsync_failure(
+    tmp_path, monkeypatch
+):
+    import a_ai_evaluation.credential_store_recovery as recovery
+    from a_ai_evaluation.sessions import authenticate_session, create_session
+
+    keys = tmp_path / "keys.json"
+    parent = __import__(
+        "a_ai_evaluation.api_keys", fromlist=["create_api_key"]
+    ).create_api_key(keys, "session-parent")
+    store = tmp_path / "sessions.json"
+    session = create_session(store, keys, parent["secret"], now=1000)
+    backup = tmp_path / "sessions-backup.json"
+    backup.write_bytes(store.read_bytes())
+    marker = _pending(store, kind="session", event="session.revoked")
+    audit = tmp_path / "audit.jsonl"
+    real_fsync_parent = recovery._fsync_parent
+    calls = 0
+
+    def fail_pending_release_sync(path):
+        nonlocal calls
+        calls += 1
+        if calls == 3:
+            raise OSError("simulated session marker directory fsync failure")
+        return real_fsync_parent(path)
+
+    monkeypatch.setattr(recovery, "_fsync_parent", fail_pending_release_sync)
+    with pytest.raises(OSError, match="session marker directory fsync failure"):
+        recovery.restore_credential_store(
+            store, backup, audit, store_name="session",
+            expected_transaction_id="a" * 32, actor="operator", confirm=True,
+        )
+
+    assert marker.exists() or _marker(store).exists()
+    with pytest.raises(RuntimeError, match="interrupted transaction|quarantined"):
+        authenticate_session(store, keys, session["secret"], now=1001)
+
+    monkeypatch.setattr(recovery, "_fsync_parent", real_fsync_parent)
+    result = recovery.restore_credential_store(
+        store, backup, audit, store_name="session",
+        expected_transaction_id="a" * 32, actor="operator", confirm=True,
+    )
+    assert result["status"] == "restored"
+    assert authenticate_session(store, keys, session["secret"], now=1001)
+    assert len(read_audit_events(audit)) == 1
