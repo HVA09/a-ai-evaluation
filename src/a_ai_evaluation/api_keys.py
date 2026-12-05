@@ -32,6 +32,15 @@ def _digest(secret: str) -> str:
     return hashlib.sha256(secret.encode("utf-8")).hexdigest()
 
 
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON object key")
+        result[key] = value
+    return result
+
+
 def _read(path: str | Path) -> dict:
     target = Path(path).expanduser()
     ensure_recovery_clear(target, "API key")
@@ -40,7 +49,11 @@ def _read(path: str | Path) -> dict:
         raise RuntimeError("API key store must not be a symbolic link")
     try:
         raw = target.read_text(encoding="utf-8")
-        data = json.loads(raw, parse_constant=lambda value: (_ for _ in ()).throw(ValueError("invalid JSON constant")))
+        data = json.loads(
+            raw,
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError("invalid JSON constant")),
+            object_pairs_hook=_unique_json_object,
+        )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise RuntimeError("cannot read API key store or store is malformed") from exc
     if not isinstance(data, dict) or set(data) != {"schema_version", "keys"}:
