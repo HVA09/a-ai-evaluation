@@ -21,10 +21,10 @@ def _read_backup_bytes(path: Path) -> bytes:
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
     fd = os.open(path, flags)
     try:
-        info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
-            raise RuntimeError("backup must be a regular file")
-        if info.st_size > 16 * 1024 * 1024:
+        before = os.fstat(fd)
+        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+            raise RuntimeError("backup must be a single-link regular file")
+        if before.st_size > 16 * 1024 * 1024:
             raise RuntimeError("backup exceeds the 16 MiB safety limit")
         chunks = []
         remaining = 16 * 1024 * 1024 + 1
@@ -35,6 +35,17 @@ def _read_backup_bytes(path: Path) -> bytes:
             chunks.append(chunk)
             remaining -= len(chunk)
         data = b"".join(chunks)
+        after = os.fstat(fd)
+        stable_before = (
+            before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns,
+            before.st_ctime_ns, before.st_nlink,
+        )
+        stable_after = (
+            after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns,
+            after.st_ctime_ns, after.st_nlink,
+        )
+        if stable_before != stable_after or len(data) != after.st_size:
+            raise RuntimeError("backup changed while it was being read")
         if len(data) > 16 * 1024 * 1024:
             raise RuntimeError("backup exceeds the 16 MiB safety limit")
         return data
