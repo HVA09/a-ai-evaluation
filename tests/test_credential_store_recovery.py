@@ -804,7 +804,9 @@ def test_hard_process_exit_at_restore_boundaries_fails_closed_and_retries(
         store = tmp_path / "sessions.json"
         session = create_session(store, keys, parent["secret"], now=1000)
         backup = tmp_path / "sessions-backup.json"
-        backup.write_bytes(store.read_bytes())
+        backup_data = json.loads(store.read_text(encoding="utf-8"))
+        backup_data["sessions"][0]["expires_at"] += 1
+        backup.write_text(json.dumps(backup_data) + "\n", encoding="utf-8")
         def blocked():
             return authenticate_session(store, keys, session["secret"], now=1001)
         pending = _pending(store, kind=kind, event="session.revoked")
