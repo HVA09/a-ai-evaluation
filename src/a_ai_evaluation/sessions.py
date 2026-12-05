@@ -14,6 +14,7 @@ import time
 from pathlib import Path
 
 from ._file_lock import file_lock
+from ._recovery import ensure_recovery_clear, mark_recovery_required
 from .api_keys import identify_api_key, list_api_keys
 from .audit import append_audit_event
 
@@ -29,6 +30,7 @@ def _digest(secret: str) -> str:
 
 def _read(path: str | Path) -> dict:
     target = Path(path).expanduser()
+    ensure_recovery_clear(target, "session")
     if target.is_symlink():
         raise RuntimeError("session store must not be a symbolic link")
     try:
@@ -91,6 +93,7 @@ def _fsync_directory(directory: Path) -> None:
 
 def _write(path: str | Path, data: dict) -> None:
     target = Path(path).expanduser()
+    ensure_recovery_clear(target, "session")
     target.parent.mkdir(parents=True, exist_ok=True)
     fd, temp = tempfile.mkstemp(prefix=f".{target.name}.", dir=target.parent)
     try:
@@ -147,10 +150,14 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
                                    details={"session_id": session_id, "key_id": identity["key_id"],
                                             "expires_at": timestamp + ttl_seconds})
             except Exception:
-                if existed:
-                    _write(target, original_data)
-                else:
-                    target.unlink(missing_ok=True)
+                try:
+                    if existed:
+                        _write(target, original_data)
+                    else:
+                        target.unlink(missing_ok=True)
+                except Exception as rollback_error:
+                    mark_recovery_required(target, "session")
+                    raise RuntimeError("session store rollback failed; store quarantined") from rollback_error
                 raise
     return {
         "session_id": session_id, "secret": secret, "key_id": identity["key_id"],
@@ -202,6 +209,10 @@ def revoke_session(path: str | Path, session_id: str, *,
                 append_audit_event(audit_path, "session.revoked", actor="local_cli",
                                    details={"session_id": session_id, "key_id": safe_record["key_id"]})
             except Exception:
-                _write(path, original_data)
+                try:
+                    _write(path, original_data)
+                except Exception as rollback_error:
+                    mark_recovery_required(path, "session")
+                    raise RuntimeError("session store rollback failed; store quarantined") from rollback_error
                 raise
         return safe_record
