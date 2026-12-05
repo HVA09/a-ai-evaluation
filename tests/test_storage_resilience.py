@@ -399,9 +399,8 @@ def test_file_lock_rejects_linked_lock_paths_without_changing_target(
         except (OSError, NotImplementedError):
             pytest.skip("symbolic links are unavailable")
 
-    with pytest.raises(RuntimeError, match="symbolic link|hard-link aliases"):
-        with file_lock(target):
-            pytest.fail("unsafe lock path was accepted")
+    with pytest.raises(RuntimeError, match="symbolic link|hard-link aliases"), file_lock(target):
+        pytest.fail("unsafe lock path was accepted")
 
     assert target.read_text(encoding="utf-8") == "preserve permissions"
     assert target.stat().st_mode & 0o777 == original_mode
@@ -417,6 +416,5 @@ def test_file_lock_rejects_non_regular_lock_path(tmp_path):
     if not hasattr(os, "mkfifo"):
         pytest.skip("named pipes are unavailable")
     os.mkfifo(lock_path)
-    with pytest.raises(RuntimeError, match="regular file"):
-        with file_lock(target):
-            pytest.fail("non-regular lock path was accepted")
+    with pytest.raises(RuntimeError, match="regular file"), file_lock(target):
+        pytest.fail("non-regular lock path was accepted")
