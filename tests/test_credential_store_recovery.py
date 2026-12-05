@@ -694,9 +694,7 @@ def test_restore_rejects_duplicate_recovery_events_for_transaction(tmp_path):
     details = {
         "store": "api-key",
         "transaction_id": "a" * 32,
-        "backup_sha256": __import__("hashlib").sha256(
-            b'{"keys": [], "schema_version": "1.0"}\\n'
-        ).hexdigest(),
+        "backup_sha256": "0" * 64,
     }
     append_audit_event(audit, "credential_store.recovered", details=details)
     append_audit_event(audit, "credential_store.recovered", details=details)
