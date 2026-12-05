@@ -134,3 +134,28 @@ not an ACID transaction, distributed transaction, or universal power-loss
 guarantee. A future journal protocol requires its own versioned design,
 recovery semantics, threat review, and crash-point tests before being claimed
 as supported.
+
+
+## Fail-closed quarantine after rollback failure
+
+A handled audit-append failure normally triggers restoration of the previous
+credential-store snapshot. If that restoration itself fails, the store is
+marked with a sibling `.<store-name>.recovery-required` file created
+exclusively with owner-only permissions (0600 on POSIX). Subsequent store
+reads and writes reject the store while this marker exists, including
+authentication attempts. A marker symlink is also treated as a quarantine
+condition.
+
+This marker is a fail-closed operational guard, not a transaction journal and
+not proof that the store or audit history is consistent. Do not delete it
+merely to resume service. An operator must first compare the store and
+verified audit history with a known-good protected backup, restore a consistent
+snapshot, and follow the deployment's recovery approval process. Only then
+may the marker be cleared. If marker creation itself fails because of a
+filesystem error or hostile directory permissions, the operation still raises
+an explicit rollback-failure error; the operator must treat the store as
+untrusted and take it out of service manually.
+
+The marker handles a detected rollback failure in a running process. It does
+not close the abrupt-crash window between store replacement and audit append.
+That still requires a separately designed and tested transaction journal.
