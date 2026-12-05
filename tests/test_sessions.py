@@ -297,4 +297,5 @@ def test_session_store_rejects_duplicate_json_object_keys(tmp_path, raw):
 
     with pytest.raises(RuntimeError, match="malformed"):
         list_sessions(sessions)
-    assert authenticate_session(sessions, keys, key["secret"]) is None
+    with pytest.raises(RuntimeError, match="malformed"):
+        authenticate_session(sessions, keys, key["secret"])
