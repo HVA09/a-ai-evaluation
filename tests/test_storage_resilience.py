@@ -418,3 +418,46 @@ def test_file_lock_rejects_non_regular_lock_path(tmp_path):
     os.mkfifo(lock_path)
     with pytest.raises(RuntimeError, match="regular file"), file_lock(target):
         pytest.fail("non-regular lock path was accepted")
+
+
+@pytest.mark.parametrize("store_kind", ["api-key", "session"])
+def test_credential_store_readers_reject_hard_link_aliases(tmp_path, store_kind):
+    import os
+
+    if store_kind == "api-key":
+        target = tmp_path / "keys.json"
+        create_api_key(target, "hard-link-check")
+        reader = api_keys.list_api_keys
+        expected = "API key store"
+    else:
+        keys = tmp_path / "parent-keys.json"
+        parent = create_api_key(keys, "hard-link-session-parent")
+        target = tmp_path / "sessions.json"
+        create_session(target, keys, parent["secret"])
+        reader = sessions.list_sessions
+        expected = "session store"
+    alias = tmp_path / f"{store_kind}-alias.json"
+    try:
+        os.link(target, alias)
+    except OSError:
+        pytest.skip("hard links are unavailable")
+
+    with pytest.raises(RuntimeError, match=expected):
+        reader(target)
+
+
+def test_audit_reader_rejects_hard_link_alias(tmp_path):
+    import os
+
+    from a_ai_evaluation.audit import append_audit_event, read_audit_events
+
+    target = tmp_path / "audit.jsonl"
+    append_audit_event(target, "audit.seed")
+    alias = tmp_path / "audit-alias.jsonl"
+    try:
+        os.link(target, alias)
+    except OSError:
+        pytest.skip("hard links are unavailable")
+
+    with pytest.raises(RuntimeError, match="single-link regular file"):
+        read_audit_events(target)
