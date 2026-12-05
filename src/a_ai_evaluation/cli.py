@@ -30,8 +30,8 @@ from .experiments import (
 )
 from .governance import evaluate_security_governance
 from .incident_lifecycle import list_incident_cases, open_incident_case, transition_incident_case
-from .incidents import build_incident_report
 from .credential_recovery import inspect_credential_transaction
+from .incidents import build_incident_report
 from .rbac import ROLES
 from .security_alerts import evaluate_security_alerts
 from .sessions import create_session, list_sessions, revoke_session
