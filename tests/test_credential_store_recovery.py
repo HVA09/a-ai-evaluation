@@ -325,3 +325,27 @@ def test_session_authentication_stays_blocked_after_marker_release_fsync_failure
     assert result["status"] == "restored"
     assert authenticate_session(store, keys, session["secret"], now=1001)
     assert len(read_audit_events(audit)) == 1
+
+
+
+@pytest.mark.parametrize("audit_is_backup", [False, True])
+def test_restore_rejects_audit_path_aliasing_backup_or_live_store(
+    tmp_path, audit_is_backup
+):
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\n')
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = backup if audit_is_backup else store
+
+    before_store = store.read_bytes()
+    before_backup = backup.read_bytes()
+    with pytest.raises(ValueError, match="different files"):
+        restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="operator", confirm=True,
+        )
+
+    assert store.read_bytes() == before_store
+    assert backup.read_bytes() == before_backup
+    assert marker.exists()
