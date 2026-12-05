@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
@@ -34,7 +35,15 @@ def _record_hash(record: dict[str, Any]) -> str:
 def _open_read(target: Path):
     """Open an audit file without following a final-component symlink."""
     flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
-    return os.fdopen(os.open(target, flags), "r", encoding="utf-8")
+    fd = os.open(target, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise RuntimeError("security audit log must be a single-link regular file")
+        return os.fdopen(fd, "r", encoding="utf-8")
+    except Exception:
+        os.close(fd)
+        raise
 
 
 def _verify_audit_log_unlocked(path: str | Path) -> dict:
