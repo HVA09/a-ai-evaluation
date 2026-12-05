@@ -26,6 +26,8 @@ def _digest(secret: str) -> str:
 
 def _read(path: str | Path) -> dict:
     target = Path(path).expanduser()
+    if target.is_symlink():
+        raise RuntimeError("API key store must not be a symbolic link")
     try:
         raw = target.read_text(encoding="utf-8")
         data = json.loads(raw, parse_constant=lambda value: (_ for _ in ()).throw(ValueError("invalid JSON constant")))
@@ -63,6 +65,24 @@ def _read(path: str | Path) -> dict:
     return data
 
 
+
+
+def _fsync_directory(directory: Path) -> None:
+    """Persist directory-entry updates where directory fsync is supported."""
+    if not hasattr(os, "O_DIRECTORY"):
+        return
+    try:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
+
+
 def _write(path: str | Path, data: dict, *, create: bool = False) -> None:
     target = Path(path).expanduser()
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -79,9 +99,12 @@ def _write(path: str | Path, data: dict, *, create: bool = False) -> None:
             os.link(temp_name, target)
             os.unlink(temp_name)
         else:
+            if target.is_symlink():
+                raise RuntimeError("API key store must not be a symbolic link")
             os.replace(temp_name, target)
         if hasattr(os, "chmod"):
             os.chmod(target, 0o600)
+        _fsync_directory(target.parent)
     finally:
         try:
             os.unlink(temp_name)

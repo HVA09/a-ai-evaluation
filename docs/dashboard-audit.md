@@ -68,3 +68,27 @@ event fails. This avoids reporting a failed CLI operation after silently
 committing an unaudited credential change.
 The legacy Python handler factory remains configurable; applications that
 construct handlers directly can pass audit_file explicitly.
+
+
+## Credential-store durability and recovery
+
+The local API-key and session JSON stores are written through same-directory
+temporary files, flushed and fsynced before atomic replacement, and assigned
+owner-only permissions (0600 on POSIX). Where the platform supports opening
+directories, the parent directory is fsynced after the directory entry changes.
+This improves crash durability but cannot guarantee identical semantics on all
+filesystems or network mounts.
+
+Store reads reject symbolic-link targets. Writes use atomic replacement rather
+than editing the existing JSON in place. A failure before replacement leaves
+the prior complete store intact; temporary files are cleaned up. Initial API
+key-store creation uses an exclusive hard link so it cannot silently overwrite
+a store created concurrently.
+
+These protections do not provide a cross-process transaction lock. Multiple
+independent writers sharing the same key/session store are not supported.
+Keep the stores on a local filesystem with restricted parent-directory access,
+and maintain protected backups. A failed write must be treated as an operation
+failure; do not manually edit credential JSON to recover a partially written
+store. Restore a known-good protected backup if the existing store fails
+validation.
