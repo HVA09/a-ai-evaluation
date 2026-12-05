@@ -212,6 +212,8 @@ def restore_credential_store(
     with lock, file_lock(target):
         if target.is_symlink() or pending.is_symlink() or quarantine.is_symlink():
             raise RuntimeError("store or recovery marker became a symbolic link")
+        if not pending.exists():
+            raise RuntimeError("pending transaction marker is no longer present; restore may already be complete")
         marker = _strict_marker(pending)
         if marker["transaction_id"] != expected_transaction_id or marker["store"] != store_name:
             raise RuntimeError("pending transaction changed during recovery")
