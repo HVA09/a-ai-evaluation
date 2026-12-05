@@ -7,6 +7,7 @@ import hmac
 import json
 import os
 import secrets
+import stat
 import tempfile
 import threading
 import uuid
@@ -48,12 +49,16 @@ def _read(path: str | Path) -> dict:
     if target.is_symlink():
         raise RuntimeError("API key store must not be a symbolic link")
     try:
-        raw = target.read_text(encoding="utf-8")
-        data = json.loads(
-            raw,
-            parse_constant=lambda value: (_ for _ in ()).throw(ValueError("invalid JSON constant")),
-            object_pairs_hook=_unique_json_object,
-        )
+        fd = os.open(target, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0))
+        with os.fdopen(fd, "r", encoding="utf-8") as stream:
+            info = os.fstat(stream.fileno())
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                raise RuntimeError("API key store must be a single-link regular file")
+            data = json.load(
+                stream,
+                parse_constant=lambda value: (_ for _ in ()).throw(ValueError("invalid JSON constant")),
+                object_pairs_hook=_unique_json_object,
+            )
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         raise RuntimeError("cannot read API key store or store is malformed") from exc
     if not isinstance(data, dict) or set(data) != {"schema_version", "keys"}:
