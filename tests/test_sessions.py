@@ -90,6 +90,107 @@ def test_session_creation_serializes_with_parent_key_revocation(tmp_path, monkey
     assert authenticate_session(sessions, keys, created[0]["secret"]) is None
 
 
+def test_session_authentication_serializes_with_session_revocation(tmp_path, monkeypatch):
+    import a_ai_evaluation.sessions as session_module
+
+    keys = tmp_path / "keys.json"
+    sessions = tmp_path / "sessions.json"
+    key = create_api_key(keys, "web-app", ["overview:read"])
+    session = create_session(sessions, keys, key["secret"])
+    snapshot_read = threading.Event()
+    release_auth = threading.Event()
+    revoke_started = threading.Event()
+    revoke_finished = threading.Event()
+    original_read = session_module._read
+    results = []
+
+    def paused_read(path):
+        data = original_read(path)
+        if str(path) == str(sessions):
+            snapshot_read.set()
+            assert release_auth.wait(timeout=3)
+        return data
+
+    def authenticate():
+        results.append(authenticate_session(sessions, keys, session["secret"]))
+
+    def revoke():
+        revoke_started.set()
+        revoke_session(sessions, session["session_id"])
+        revoke_finished.set()
+
+    monkeypatch.setattr(session_module, "_read", paused_read)
+    auth_thread = threading.Thread(target=authenticate)
+    revoke_thread = threading.Thread(target=revoke)
+    auth_thread.start()
+    try:
+        assert snapshot_read.wait(timeout=3)
+        revoke_thread.start()
+        assert revoke_started.wait(timeout=3)
+        assert not revoke_finished.wait(timeout=0.1)
+    finally:
+        release_auth.set()
+        auth_thread.join(timeout=3)
+        if revoke_thread.ident is not None:
+            revoke_thread.join(timeout=3)
+
+    assert not auth_thread.is_alive()
+    assert not revoke_thread.is_alive()
+    assert results == [["overview:read"]]
+    assert revoke_finished.is_set()
+    assert authenticate_session(sessions, keys, session["secret"]) is None
+
+
+def test_session_authentication_serializes_with_parent_key_revocation(tmp_path, monkeypatch):
+    import a_ai_evaluation.sessions as session_module
+
+    keys = tmp_path / "keys.json"
+    sessions = tmp_path / "sessions.json"
+    key = create_api_key(keys, "web-app", ["overview:read"])
+    session = create_session(sessions, keys, key["secret"])
+    snapshot_read = threading.Event()
+    release_auth = threading.Event()
+    revoke_started = threading.Event()
+    revoke_finished = threading.Event()
+    original_read = session_module._read_api_keys_locked
+    results = []
+
+    def paused_read(path):
+        data = original_read(path)
+        snapshot_read.set()
+        assert release_auth.wait(timeout=3)
+        return data
+
+    def authenticate():
+        results.append(authenticate_session(sessions, keys, session["secret"]))
+
+    def revoke():
+        revoke_started.set()
+        revoke_api_key(keys, key["key_id"])
+        revoke_finished.set()
+
+    monkeypatch.setattr(session_module, "_read_api_keys_locked", paused_read)
+    auth_thread = threading.Thread(target=authenticate)
+    revoke_thread = threading.Thread(target=revoke)
+    auth_thread.start()
+    try:
+        assert snapshot_read.wait(timeout=3)
+        revoke_thread.start()
+        assert revoke_started.wait(timeout=3)
+        assert not revoke_finished.wait(timeout=0.1)
+    finally:
+        release_auth.set()
+        auth_thread.join(timeout=3)
+        if revoke_thread.ident is not None:
+            revoke_thread.join(timeout=3)
+
+    assert not auth_thread.is_alive()
+    assert not revoke_thread.is_alive()
+    assert results == [["overview:read"]]
+    assert revoke_finished.is_set()
+    assert authenticate_session(sessions, keys, session["secret"]) is None
+
+
 def test_session_rejects_invalid_ttl_and_api_key(tmp_path):
     keys = tmp_path / "keys.json"
     sessions = tmp_path / "sessions.json"
