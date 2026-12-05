@@ -30,6 +30,14 @@ python -m pip install -e ".[dev]"
 pytest
 ```
 
+## Local dashboard
+
+The local read-only dashboard backend, HTTP API, and role-based access control
+are documented in [Dashboard Backend](docs/dashboard-backend.md),
+[Dashboard HTTP API](docs/dashboard-http-api.md), and
+[Dashboard RBAC](docs/dashboard-rbac.md), [Security Audit Trail](docs/dashboard-audit.md), and [Security Monitoring](docs/security-monitoring.md), and [Security Incident Response](docs/security-incident-response.md), and [Security Governance](docs/security-governance.md). Start the loopback-only API with
+a-eval dashboard after registering datasets and saving experiments.
+
 ## Status
 
 Bootstrap implementation. Interfaces are intentionally small and will evolve through reviewed contracts.
