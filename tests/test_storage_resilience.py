@@ -109,56 +109,100 @@ def test_audit_serializes_independent_process_appends(tmp_path):
     assert verify_audit_log(target)["event_count"] == count
 
 
-def test_api_key_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypatch):
-    target = tmp_path / "keys.json"
-    audit = tmp_path / "audit.jsonl"
-    created = create_api_key(target, "before")
-    original = target.read_bytes()
-
+def test_api_key_mutations_fail_closed_after_audit_append_error(tmp_path, monkeypatch):
     def fail_audit(*_args, **_kwargs):
         raise OSError("simulated audit failure")
 
     monkeypatch.setattr(api_keys, "append_audit_event", fail_audit)
-    with pytest.raises(OSError, match="simulated audit failure"):
-        create_api_key(target, "after", audit_path=audit)
-    assert target.read_bytes() == original
+    for operation in ("create", "revoke", "role"):
+        case = tmp_path / operation
+        case.mkdir()
+        target = case / "keys.json"
+        audit = case / "audit.jsonl"
+        if operation == "create":
+            with pytest.raises(OSError, match="simulated audit failure"):
+                create_api_key(target, "after", audit_path=audit)
+            assert not target.exists()
+        else:
+            created = create_api_key(target, "before")
+            original = target.read_bytes()
+            with pytest.raises(OSError, match="simulated audit failure"):
+                if operation == "revoke":
+                    api_keys.revoke_api_key(target, created["key_id"], audit_path=audit)
+                else:
+                    api_keys.set_api_key_role(target, created["key_id"], "admin", audit_path=audit)
+            assert target.read_bytes() == original
+        assert (case / ".keys.json.transaction-pending").exists()
+        with pytest.raises(RuntimeError, match="interrupted transaction"):
+            api_keys.list_api_keys(target)
+        assert not audit.exists()
 
-    with pytest.raises(OSError, match="simulated audit failure"):
-        api_keys.revoke_api_key(target, created["key_id"], audit_path=audit)
-    assert api_keys.authenticate_api_key(target, created["secret"]) is not None
 
-    with pytest.raises(OSError, match="simulated audit failure"):
-        api_keys.set_api_key_role(
-            target, created["key_id"], "admin", audit_path=audit
-        )
-    assert api_keys.list_api_keys(target)[0]["role"] == created["role"]
-    assert not audit.exists()
-
-
-def test_session_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypatch):
+def test_session_mutations_fail_closed_after_audit_append_error(tmp_path, monkeypatch):
     keys = tmp_path / "keys.json"
     key = create_api_key(keys, "session-parent")
-    target = tmp_path / "sessions.json"
-    audit = tmp_path / "audit.jsonl"
-    created = create_session(target, keys, key["secret"], now=1000)
-    original = target.read_bytes()
 
     def fail_audit(*_args, **_kwargs):
         raise OSError("simulated audit failure")
 
     monkeypatch.setattr(sessions, "append_audit_event", fail_audit)
-    with pytest.raises(OSError, match="simulated audit failure"):
-        create_session(target, keys, key["secret"], now=2000, audit_path=audit)
-    assert target.read_bytes() == original
+    for operation in ("create", "revoke"):
+        case = tmp_path / operation
+        case.mkdir()
+        target = case / "sessions.json"
+        audit = case / "audit.jsonl"
+        if operation == "create":
+            with pytest.raises(OSError, match="simulated audit failure"):
+                create_session(target, keys, key["secret"], now=2000, audit_path=audit)
+            assert not target.exists()
+        else:
+            created = create_session(target, keys, key["secret"], now=1000)
+            original = target.read_bytes()
+            with pytest.raises(OSError, match="simulated audit failure"):
+                sessions.revoke_session(target, created["session_id"], audit_path=audit)
+            assert target.read_bytes() == original
+        assert (case / ".sessions.json.transaction-pending").exists()
+        with pytest.raises(RuntimeError, match="interrupted transaction"):
+            sessions.list_sessions(target)
+        assert not audit.exists()
 
-    with pytest.raises(OSError, match="simulated audit failure"):
-        sessions.revoke_session(
-            target, created["session_id"], audit_path=audit
-        )
-    assert sessions.authenticate_session(
-        target, keys, created["secret"], now=1001
-    ) is not None
-    assert not audit.exists()
+
+def _leave_pending_transaction_after_process_exit(path):
+    import os
+    from a_ai_evaluation._recovery import begin_store_transaction
+
+    begin_store_transaction(path, "api-key", "api_key.created")
+    os._exit(0)
+
+
+def test_abrupt_process_exit_leaves_store_quarantined(tmp_path):
+    from multiprocessing import Process
+
+    target = tmp_path / "keys.json"
+    create_api_key(target, "before")
+    process = Process(
+        target=_leave_pending_transaction_after_process_exit, args=(str(target),)
+    )
+    process.start()
+    process.join(timeout=10)
+    assert process.exitcode == 0
+    marker = tmp_path / ".keys.json.transaction-pending"
+    metadata = json.loads(marker.read_text())
+    assert metadata["version"] == 1
+    assert metadata["store"] == "api-key"
+    with pytest.raises(RuntimeError, match="interrupted transaction"):
+        api_keys.authenticate_api_key(target, "not-a-real-secret")
+
+
+def test_successful_audited_mutation_clears_pending_marker(tmp_path):
+    from a_ai_evaluation.audit import verify_audit_log
+
+    target = tmp_path / "keys.json"
+    audit = tmp_path / "audit.jsonl"
+    created = create_api_key(target, "audited", audit_path=audit)
+    assert not (tmp_path / ".keys.json.transaction-pending").exists()
+    assert api_keys.authenticate_api_key(target, created["secret"]) is not None
+    assert verify_audit_log(audit)["event_count"] == 1
 
 
 @pytest.mark.parametrize("module,field", [(api_keys, "keys"), (sessions, "sessions")])
