@@ -159,3 +159,40 @@ untrusted and take it out of service manually.
 The marker handles a detected rollback failure in a running process. It does
 not close the abrupt-crash window between store replacement and audit append.
 That still requires a separately designed and tested transaction journal.
+
+
+## Pending credential transaction guard
+
+For API-key and session mutations that require an audit event, the store now
+creates a sibling `.<store-name>.transaction-pending` marker before replacing
+the credential JSON. The marker is created exclusively, written with a random
+transaction identifier and event type (no credential material), fsynced, and
+the parent directory is fsynced where supported. The same transaction
+identifier is included in the corresponding audit event details.
+
+Only after the audit append returns successfully is the pending marker removed.
+Every normal credential-store read checks both the rollback-failure marker and
+the pending-transaction marker. Therefore, if the process exits after writing
+the marker but before completing the audit append and clearing the marker,
+subsequent authentication, listing, and mutation attempts fail closed. A
+successful audited mutation clears the marker.
+
+If the audit append raises, the code attempts to restore the previous store
+snapshot, but deliberately leaves the pending marker in place even when that
+rollback succeeds. An append error can occur after a complete event has been
+written but before its fsync reports success; automatically deciding whether
+the audit event committed would risk silently accepting an inconsistent pair.
+The store therefore remains unavailable pending operator review. If rollback
+also fails, the separate recovery-required marker is written as an additional
+quarantine signal.
+
+The pending marker is a durable interruption guard, **not** a write-ahead log,
+not a cross-file atomic transaction, and not an automatic recovery engine. It
+does not decide whether to replay or undo a mutation. Do not delete it merely
+to restore service. An operator must compare the credential store, the
+transaction identifier in any verified audit event, and a known-good protected
+backup, then restore a consistent snapshot under the deployment's recovery
+approval process before clearing the marker. Never reconstruct or rewrite the
+audit hash chain. A hostile actor with write access to the store directory may
+still remove or forge marker files; restrictive directory permissions and
+protected backups remain essential.
