@@ -349,3 +349,46 @@ def test_restore_rejects_audit_path_aliasing_backup_or_live_store(
     assert store.read_bytes() == before_store
     assert backup.read_bytes() == before_backup
     assert marker.exists()
+
+
+@pytest.mark.parametrize("alias_target", ["store", "backup"])
+def test_restore_rejects_hard_link_aliases_for_audit_path(tmp_path, alias_target):
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    os_link_source = store if alias_target == "store" else backup
+    import os
+    os.link(os_link_source, audit)
+    before_store = store.read_bytes()
+    before_backup = backup.read_bytes()
+
+    with pytest.raises(ValueError, match="different files"):
+        restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="operator", confirm=True,
+        )
+
+    assert store.read_bytes() == before_store
+    assert backup.read_bytes() == before_backup
+    assert marker.exists()
+
+
+def test_restore_rejects_hard_link_alias_between_backup_and_store(tmp_path):
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+    marker = _pending(store)
+    backup = tmp_path / "backup.json"
+    import os
+    os.link(store, backup)
+    before = store.read_bytes()
+
+    with pytest.raises(ValueError, match="different files"):
+        restore_credential_store(
+            store, backup, tmp_path / "audit.jsonl", store_name="api-key",
+            expected_transaction_id="a" * 32, actor="operator", confirm=True,
+        )
+
+    assert store.read_bytes() == before
+    assert marker.exists()
