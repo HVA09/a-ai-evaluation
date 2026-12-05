@@ -12,7 +12,8 @@ from pathlib import Path
 
 from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key, set_api_key_role
 from .audit import read_audit_events, verify_audit_log
-from .credential_recovery import inspect_credential_transaction, restore_credential_store
+from .credential_recovery import inspect_credential_transaction
+from .credential_store_recovery import restore_credential_store
 from .dataset import load_dataset
 from .dataset_registry import (
     diff_registered_datasets,
