@@ -1,0 +1,197 @@
+"""Operator-approved, backup-based credential-store recovery."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+import tempfile
+from pathlib import Path
+
+from . import api_keys, sessions
+from ._file_lock import file_lock
+from ._recovery import _marker, _transaction_marker, _fsync_parent
+from .audit import append_audit_event, read_audit_events, verify_audit_log
+from .credential_recovery import _strict_marker
+
+
+def _read_backup_bytes(path: Path) -> bytes:
+    if path.is_symlink():
+        raise RuntimeError("backup must not be a symbolic link")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise RuntimeError("backup must be a regular file")
+        if info.st_size > 16 * 1024 * 1024:
+            raise RuntimeError("backup exceeds the 16 MiB safety limit")
+        chunks = []
+        remaining = 16 * 1024 * 1024 + 1
+        while remaining:
+            chunk = os.read(fd, min(65536, remaining))
+            if not chunk:
+                break
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        data = b"".join(chunks)
+        if len(data) > 16 * 1024 * 1024:
+            raise RuntimeError("backup exceeds the 16 MiB safety limit")
+        return data
+    finally:
+        os.close(fd)
+
+
+def _validate_backup(data: bytes, store_name: str, parent: Path) -> bytes:
+    try:
+        parsed = json.loads(
+            data.decode("utf-8"),
+            parse_constant=lambda value: (_ for _ in ()).throw(ValueError("invalid JSON constant")),
+            object_pairs_hook=_unique_object,
+        )
+    except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise RuntimeError("backup is not strict valid JSON") from exc
+    if not isinstance(parsed, dict):
+        raise RuntimeError("backup must contain a JSON object")
+    fd, name = tempfile.mkstemp(prefix=".credential-backup-validation-", suffix=".json", dir=parent)
+    temp = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        validated = api_keys._read(temp) if store_name == "api-key" else sessions._read(temp)
+        return (json.dumps(validated, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + "\n").encode("utf-8")
+    except (RuntimeError, OSError, ValueError, TypeError) as exc:
+        raise RuntimeError("backup does not match the selected credential-store schema") from exc
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def _unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def _atomic_replace(target: Path, content: bytes) -> None:
+    fd, name = tempfile.mkstemp(prefix=f".{target.name}.restore-", dir=target.parent)
+    temp = Path(name)
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        with os.fdopen(fd, "wb") as stream:
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temp, target)
+        _fsync_parent(target)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def restore_credential_store(
+    store_path: str | Path,
+    backup_path: str | Path,
+    audit_path: str | Path,
+    *,
+    store_name: str,
+    expected_transaction_id: str,
+    actor: str,
+    confirm: bool = False,
+) -> dict:
+    """Restore a validated backup, audit the action, then release quarantine."""
+    if store_name not in {"api-key", "session"}:
+        raise ValueError("store_name must be 'api-key' or 'session'")
+    if confirm is not True:
+        raise ValueError("explicit --confirm-restore acknowledgment is required")
+    if not isinstance(actor, str) or not actor.strip() or len(actor) > 200:
+        raise ValueError("actor must contain 1 to 200 characters")
+    if not isinstance(expected_transaction_id, str) or len(expected_transaction_id) != 32:
+        raise ValueError("expected transaction ID must be a 32-character lowercase hex value")
+    if any(char not in "0123456789abcdef" for char in expected_transaction_id):
+        raise ValueError("expected transaction ID must be a 32-character lowercase hex value")
+
+    target = Path(store_path).expanduser()
+    backup = Path(backup_path).expanduser()
+    audit = Path(audit_path).expanduser()
+    if target.resolve() == backup.resolve():
+        raise ValueError("backup and live store must be different files")
+    if target.is_symlink():
+        raise RuntimeError("credential store must not be a symbolic link")
+    pending = _transaction_marker(target)
+    quarantine = _marker(target)
+    if pending.is_symlink() or quarantine.is_symlink():
+        raise RuntimeError("recovery markers must not be symbolic links")
+    if not pending.exists():
+        raise RuntimeError("a valid pending transaction marker is required; no marker will be cleared")
+    marker = _strict_marker(pending)
+    if marker["store"] != store_name:
+        raise RuntimeError("pending marker does not match the selected store type")
+    if marker["transaction_id"] != expected_transaction_id:
+        raise RuntimeError("expected transaction ID does not match the pending marker")
+
+    lock = api_keys._LOCK if store_name == "api-key" else sessions._LOCK
+    with lock, file_lock(target):
+        if target.is_symlink() or pending.is_symlink() or quarantine.is_symlink():
+            raise RuntimeError("store or recovery marker became a symbolic link")
+        marker = _strict_marker(pending)
+        if marker["transaction_id"] != expected_transaction_id or marker["store"] != store_name:
+            raise RuntimeError("pending transaction changed during recovery")
+        verify_audit_log(audit)
+        events = read_audit_events(audit)
+        original_matches = [
+            event for event in events
+            if isinstance(event.get("details"), dict)
+            and event["details"].get("transaction_id") == expected_transaction_id
+        ]
+        if len(original_matches) > 1:
+            raise RuntimeError("multiple audit events match the pending transaction; manual investigation required")
+        if original_matches and original_matches[0].get("event_type") != marker["event_type"]:
+            raise RuntimeError("audit event type conflicts with pending transaction")
+        backup_bytes = _read_backup_bytes(backup)
+        normalized = _validate_backup(backup_bytes, store_name, target.parent)
+        backup_digest = hashlib.sha256(normalized).hexdigest()
+        recovery_events = [
+            event for event in events
+            if event.get("event_type") == "credential_store.recovered"
+            and isinstance(event.get("details"), dict)
+            and event["details"].get("transaction_id") == expected_transaction_id
+            and event["details"].get("store") == store_name
+        ]
+        if len(recovery_events) > 1:
+            raise RuntimeError("multiple recovery events already exist for this transaction")
+        if recovery_events and recovery_events[0]["details"].get("backup_sha256") != backup_digest:
+            raise RuntimeError("a recovery event already records a different backup; manual review required")
+
+        _atomic_replace(target, normalized)
+        if not recovery_events:
+            append_audit_event(
+                audit,
+                "credential_store.recovered",
+                actor=actor.strip(),
+                details={
+                    "store": store_name,
+                    "transaction_id": expected_transaction_id,
+                    "backup_sha256": backup_digest,
+                    "recovery_action": "restored_validated_backup",
+                },
+            )
+        # Release the transaction guard first; the quarantine marker, if any,
+        # remains in place if its own removal fails.
+        pending.unlink()
+        _fsync_parent(pending)
+        if quarantine.exists():
+            quarantine.unlink()
+            _fsync_parent(quarantine)
+        return {
+            "status": "restored",
+            "store": store_name,
+            "transaction_id": expected_transaction_id,
+            "backup_sha256": backup_digest,
+            "audit_event": "credential_store.recovered",
+            "markers_cleared": True,
+        }

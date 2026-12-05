@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key, set_api_key_role
 from .audit import read_audit_events, verify_audit_log
-from .credential_recovery import inspect_credential_transaction
+from .credential_recovery import inspect_credential_transaction, restore_credential_store
 from .dataset import load_dataset
 from .dataset_registry import (
     diff_registered_datasets,
@@ -122,6 +122,14 @@ def build_parser() -> argparse.ArgumentParser:
     recovery_inspect.add_argument("--store", type=Path, required=True, help="API-key or session store path")
     recovery_inspect.add_argument("--kind", choices=("api-key", "session"), required=True)
     recovery_inspect.add_argument("--audit-store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")))
+    recovery_restore = recovery_subcommands.add_parser("restore", help="restore a validated backup after explicit operator confirmation")
+    recovery_restore.add_argument("--store", type=Path, required=True)
+    recovery_restore.add_argument("--kind", choices=("api-key", "session"), required=True)
+    recovery_restore.add_argument("--backup", type=Path, required=True)
+    recovery_restore.add_argument("--audit-store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")))
+    recovery_restore.add_argument("--expected-transaction-id", required=True)
+    recovery_restore.add_argument("--actor", required=True, help="operator attribution label (not authentication)")
+    recovery_restore.add_argument("--confirm-restore", action="store_true", help="acknowledge that the backup will replace the complete credential store")
 
     audit_commands = commands.add_parser("audit", help="verify or inspect the local security audit trail")
     audit_commands.add_argument("--store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")),
@@ -241,11 +249,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 0
 
     if args.command == "credential-recovery":
-        if args.recovery_command == "inspect":
-            try:
+        try:
+            if args.recovery_command == "inspect":
                 _json_print(inspect_credential_transaction(args.store, args.audit_store, store_name=args.kind))
-            except (RuntimeError, OSError, ValueError, TypeError) as exc:
-                parser.error(f"cannot inspect credential transaction: {exc}")
+            elif args.recovery_command == "restore":
+                _json_print(restore_credential_store(
+                    args.store, args.backup, args.audit_store, store_name=args.kind,
+                    expected_transaction_id=args.expected_transaction_id,
+                    actor=args.actor, confirm=args.confirm_restore,
+                ))
+        except (RuntimeError, OSError, ValueError, TypeError) as exc:
+            parser.error(f"cannot perform credential recovery: {exc}")
         return 0
 
     if args.command == "audit":

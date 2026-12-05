@@ -227,3 +227,41 @@ compares the complete audit history, restores a consistent snapshot, records
 the operator action, and only then releases the guard. No marker-clear command
 is provided. Audit-chain corruption remains fail-closed and must never be
 repaired by rewriting or recomputing the chain.
+
+
+## Operator-approved credential-store restore
+
+After running the read-only inspection command, an operator may restore a
+known-good protected backup with an explicit transaction ID and confirmation:
+
+    a-eval credential-recovery restore --kind api-key \
+      --store .a-eval/api-keys.json --backup /secure-backups/api-keys.json \
+      --expected-transaction-id TRANSACTION_ID --actor incident-operator \
+      --confirm-restore
+
+Use `--kind session` and the corresponding session paths for session stores.
+The command refuses to proceed without the explicit confirmation flag, a
+matching pending transaction marker, the exact expected transaction ID, a
+non-symlink regular backup, a valid store schema, and a fully verified audit
+chain. Backups larger than 16 MiB are rejected. Duplicate JSON keys, invalid
+constants, unsupported schemas, and malformed records are rejected. The
+backup is validated before the live store is replaced.
+
+The restore replaces the complete selected store; it does not merge records
+or infer which individual credentials should survive. Operators must choose
+a protected backup whose point-in-time contents are appropriate for the
+incident. The store remains guarded while the replacement is written. A
+`credential_store.recovered` event containing only store type, transaction
+identifier, operator attribution, recovery action, and SHA-256 backup
+fingerprint is appended to the verified audit chain before pending/quarantine
+markers are removed. If audit append or marker release fails, remaining
+markers continue to block normal store use. Retrying the same recovery is
+idempotent when the already-recorded event identifies the same backup.
+
+The actor value is attribution, not authentication or proof of approval.
+Enforce operator authorization and backup access controls outside this CLI.
+This procedure does not restore or rewrite the audit log, and it refuses an
+invalid audit chain. It is not a cross-file ACID transaction: a crash after
+store replacement but before audit append leaves the store guarded by its
+marker; a crash after audit append but before marker removal can safely retry
+the same backup. Protect the backup directory and audit file independently.
