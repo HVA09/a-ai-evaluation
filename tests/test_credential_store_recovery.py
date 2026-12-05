@@ -444,7 +444,7 @@ def _multiprocess_restore_attempt(args):
 def test_concurrent_restore_attempts_serialize_and_emit_one_recovery_event(tmp_path):
     import multiprocessing
 
-    context = multiprocessing.get_context("fork")
+    context = multiprocessing.get_context()
     store = tmp_path / "keys.json"
     store.write_text('{"schema_version":"1.0","keys":[]}\\n')
     marker = _pending(store)
