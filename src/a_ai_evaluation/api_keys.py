@@ -194,11 +194,11 @@ def revoke_api_key(path: str | Path, key_id: str, *, audit_path: str | Path | No
         if audit_path is None:
             _write(path, data)
         else:
-            begin_store_transaction(path, "api-key", "api_key.revoked")
+            transaction_id = begin_store_transaction(path, "api-key", "api_key.revoked")
             _write(path, data)
             try:
                 append_audit_event(audit_path, "api_key.revoked", actor="local_cli",
-                                   details={"key_id": key_id, "role": safe_record.get("role")})
+                                   details={"key_id": key_id, "role": safe_record.get("role"), "transaction_id": transaction_id})
             except Exception:
                 try:
                     _write(path, original_data)
