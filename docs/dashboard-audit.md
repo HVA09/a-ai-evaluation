@@ -265,3 +265,23 @@ invalid audit chain. It is not a cross-file ACID transaction: a crash after
 store replacement but before audit append leaves the store guarded by its
 marker; a crash after audit append but before marker removal can safely retry
 the same backup. Protect the backup directory and audit file independently.
+
+
+
+### Recovery-marker release failures
+
+Recovery release first establishes the separate quarantine marker, then removes
+and synchronizes the pending marker, and only then removes and synchronizes the
+quarantine marker. If a marker unlink or its parent-directory fsync reports an
+error, the restore operation does not report success and attempts to recreate
+the pending marker (and quarantine marker when needed). API-key/session reads
+and authentication therefore remain blocked in the handled failure cases, and
+the operator can retry the same restore; an already-recorded recovery audit
+event is not duplicated and the same backup fingerprint is still required.
+
+This is failure containment for observable local filesystem errors, not a
+claim that a process can make marker deletion atomic with directory fsync or
+survive every power-loss timing. If the filesystem cannot create or durably
+synchronize the guard after a release error, take the service out of use
+manually and follow the protected-backup recovery procedure. Filesystem and
+operating-system durability semantics remain platform dependent.
