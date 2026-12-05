@@ -682,3 +682,61 @@ def test_restore_filesystem_failures_keep_previous_store_or_quarantine(
     with pytest.raises(RuntimeError, match="interrupted transaction|quarantined"):
         authenticate_api_key(store, "not-a-real-secret")
     assert not audit.exists()
+
+
+def test_restore_rejects_duplicate_recovery_events_for_transaction(tmp_path):
+    store = tmp_path / "keys.json"
+    original = b'{"schema_version":"1.0","keys":[]}\\n'
+    store.write_bytes(original)
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    details = {
+        "store": "api-key",
+        "transaction_id": "a" * 32,
+        "backup_sha256": __import__("hashlib").sha256(
+            b'{"keys": [], "schema_version": "1.0"}\\n'
+        ).hexdigest(),
+    }
+    append_audit_event(audit, "credential_store.recovered", details=details)
+    append_audit_event(audit, "credential_store.recovered", details=details)
+
+    with pytest.raises(RuntimeError, match="multiple recovery events"):
+        restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="operator", confirm=True,
+        )
+
+    assert store.read_bytes() == original
+    assert marker.exists()
+    assert len(read_audit_events(audit)) == 2
+
+
+def test_restore_rejects_backup_fingerprint_mismatch_on_retry(tmp_path):
+    store = tmp_path / "keys.json"
+    original = b'{"schema_version":"1.0","keys":[]}\\n'
+    store.write_bytes(original)
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    append_audit_event(
+        audit,
+        "credential_store.recovered",
+        actor="earlier-operator",
+        details={
+            "store": "api-key",
+            "transaction_id": "a" * 32,
+            "backup_sha256": "f" * 64,
+            "recovery_action": "restored_validated_backup",
+        },
+    )
+
+    with pytest.raises(RuntimeError, match="different backup"):
+        restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="retry-operator", confirm=True,
+        )
+
+    assert store.read_bytes() == original
+    assert marker.exists()
+    assert len(read_audit_events(audit)) == 1
