@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import api_keys, sessions
 from ._file_lock import file_lock
-from ._recovery import _fsync_parent, _marker, _transaction_marker
+from ._recovery import _fsync_parent, _marker, _transaction_marker, mark_recovery_required
 from .audit import append_audit_event, read_audit_events, verify_audit_log
 from .credential_recovery import _strict_marker
 
@@ -92,6 +92,57 @@ def _atomic_replace(target: Path, content: bytes) -> None:
     finally:
         temp.unlink(missing_ok=True)
 
+
+
+def _restore_marker(path: Path, content: bytes) -> None:
+    """Recreate a missing pending marker without replacing an existing path."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        fd = os.open(path, flags, 0o600)
+    except FileExistsError:
+        return
+    try:
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
+        remaining = memoryview(content)
+        while remaining:
+            written = os.write(fd, remaining)
+            if written <= 0:
+                raise OSError("incomplete recovery marker write")
+            remaining = remaining[written:]
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _release_recovery_markers(
+    target: Path, pending: Path, quarantine: Path, store_name: str
+) -> None:
+    """Release guards while retaining a fail-closed marker on handled errors."""
+    pending_content = pending.read_bytes()
+    # Keep a second guard until the pending-marker directory update is durable.
+    if not quarantine.exists():
+        mark_recovery_required(target, store_name)
+        _fsync_parent(quarantine)
+    try:
+        pending.unlink()
+        _fsync_parent(pending)
+        if quarantine.exists():
+            quarantine.unlink()
+            _fsync_parent(quarantine)
+    except Exception:
+        # A failed directory fsync after unlink makes persistence ambiguous.
+        # Recreate the pending transaction marker so current-process readers
+        # remain blocked and the operator can safely retry the same restore.
+        try:
+            _restore_marker(pending, pending_content)
+            if not quarantine.exists():
+                mark_recovery_required(target, store_name)
+            _fsync_parent(pending)
+        except Exception:
+            # At least one marker should remain visible; never report success.
+            pass
+        raise
 
 def restore_credential_store(
     store_path: str | Path,
@@ -181,13 +232,7 @@ def restore_credential_store(
                     "recovery_action": "restored_validated_backup",
                 },
             )
-        # Release the transaction guard first; the quarantine marker, if any,
-        # remains in place if its own removal fails.
-        pending.unlink()
-        _fsync_parent(pending)
-        if quarantine.exists():
-            quarantine.unlink()
-            _fsync_parent(quarantine)
+        _release_recovery_markers(target, pending, quarantine, store_name)
         return {
             "status": "restored",
             "store": store_name,
