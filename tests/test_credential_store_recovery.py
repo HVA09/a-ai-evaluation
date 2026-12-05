@@ -163,7 +163,7 @@ def test_restore_validates_and_restores_session_store(tmp_path):
     store.write_text("{}")
     marker = _pending(store, kind="session", event="session.revoked")
     backup = tmp_path / "sessions-backup.json"
-    backup.write_text(json.dumps({"schema_version": "1.0", "sessions": []}) + "\\n")
+    backup.write_text(json.dumps({"schema_version": "1.0", "sessions": []}) + "\n")
     audit = tmp_path / "audit.jsonl"
 
     result = restore_credential_store(store, backup, audit, store_name="session",
