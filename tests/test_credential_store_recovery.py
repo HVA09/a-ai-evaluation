@@ -843,3 +843,48 @@ def test_hard_process_exit_at_restore_boundaries_fails_closed_and_retries(
         assert blocked() is None
     else:
         assert blocked() is not None
+
+
+def test_restore_rejects_hard_linked_backup_file(tmp_path):
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\\n', encoding="utf-8")
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    alias = tmp_path / "backup-alias.json"
+    try:
+        os.link(backup, alias)
+    except OSError:
+        pytest.skip("hard links are unavailable")
+
+    with pytest.raises(RuntimeError, match="single-link regular file"):
+        restore_credential_store(
+            store, backup, tmp_path / "audit.jsonl", store_name="api-key",
+            expected_transaction_id="a" * 32, actor="operator", confirm=True,
+        )
+
+    assert marker.exists()
+    assert store.read_text(encoding="utf-8") == '{"schema_version":"1.0","keys":[]}\\n'
+    assert backup.read_bytes() == alias.read_bytes()
+
+
+def test_backup_reader_rejects_file_changed_during_descriptor_read(tmp_path, monkeypatch):
+    import a_ai_evaluation.credential_store_recovery as recovery
+
+    backup = tmp_path / "backup.json"
+    original = b"A" * 200_000
+    backup.write_bytes(original)
+    real_read = os.read
+    changed = False
+
+    def mutate_after_first_read(fd, size):
+        nonlocal changed
+        chunk = real_read(fd, size)
+        if chunk and not changed:
+            changed = True
+            backup.write_bytes(b"B" * len(original))
+        return chunk
+
+    monkeypatch.setattr(recovery.os, "read", mutate_after_first_read)
+    with pytest.raises(RuntimeError, match="changed while it was being read"):
+        recovery._read_backup_bytes(backup)
+    assert changed
