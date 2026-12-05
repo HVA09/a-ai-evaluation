@@ -12,6 +12,7 @@ from pathlib import Path
 
 from .api_keys import SCOPES, create_api_key, list_api_keys, revoke_api_key, set_api_key_role
 from .audit import read_audit_events, verify_audit_log
+from .credential_recovery import inspect_credential_transaction
 from .dataset import load_dataset
 from .dataset_registry import (
     diff_registered_datasets,
@@ -30,7 +31,6 @@ from .experiments import (
 )
 from .governance import evaluate_security_governance
 from .incident_lifecycle import list_incident_cases, open_incident_case, transition_incident_case
-from .credential_recovery import inspect_credential_transaction
 from .incidents import build_incident_report
 from .rbac import ROLES
 from .security_alerts import evaluate_security_alerts
