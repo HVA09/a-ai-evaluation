@@ -743,6 +743,7 @@ def test_restore_rejects_backup_fingerprint_mismatch_on_retry(tmp_path):
 def _crash_during_restore(args):
     """Terminate without Python cleanup at a selected durable-write boundary."""
     import os
+
     import a_ai_evaluation.credential_store_recovery as recovery
 
     store, backup, audit, kind, stage = args
@@ -785,6 +786,7 @@ def test_hard_process_exit_at_restore_boundaries_fails_closed_and_retries(
     tmp_path, kind, stage, exit_code
 ):
     from multiprocessing import Process
+
     from a_ai_evaluation.api_keys import authenticate_api_key, create_api_key
     from a_ai_evaluation.sessions import authenticate_session, create_session
 
