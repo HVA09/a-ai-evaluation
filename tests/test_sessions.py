@@ -280,3 +280,21 @@ def test_session_store_rejects_non_finite_timestamps(tmp_path):
     )
     with pytest.raises(RuntimeError):
         list_sessions(sessions)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        '{"schema_version":"1.0","schema_version":"1.0","sessions":[]}',
+        '{"schema_version":"1.0","sessions":[{"session_id":"one","session_id":"two"}]}',
+    ],
+)
+def test_session_store_rejects_duplicate_json_object_keys(tmp_path, raw):
+    sessions = tmp_path / "sessions.json"
+    keys = tmp_path / "keys.json"
+    sessions.write_text(raw, encoding="utf-8")
+    key = create_api_key(keys, "web-app", ["overview:read"])
+
+    with pytest.raises(RuntimeError, match="malformed"):
+        list_sessions(sessions)
+    assert authenticate_session(sessions, keys, key["secret"]) is None
