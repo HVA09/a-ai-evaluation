@@ -38,8 +38,10 @@ query parameters, request/response bodies, and secret digests are excluded.
 
 The verifier checks sequence numbers, previous hashes, event hashes, strict
 JSON structure, and complete newline-terminated records. It rejects modified,
-reordered, removed interior, duplicated-key, and incomplete records. The CLI
-never displays unverified events.
+reordered, removed interior, duplicated-key, and incomplete records. It also
+refuses a symbolic-link audit target, including at the final file-open step
+where the platform supports no-follow file flags. The CLI never displays
+unverified events.
 
 ## Integrity and operational limits
 
@@ -51,10 +53,10 @@ and does not replace a remote append-only collector, protected backups, or
 filesystem access controls.
 
 The current implementation serializes appends within one Python process and
-fsyncs each event. For a single local dashboard process, this prevents
-interleaved thread writes. Do not share one audit file across multiple
-independent processes or hosts. Export verified events to a separately
-controlled retention system for multi-process or production deployments.
+fsyncs each event. Concurrent thread appends are tested for sequence and chain
+integrity. Do not share one audit file across multiple independent processes
+or hosts. Export verified events to a separately controlled retention system
+for multi-process or production deployments.
 
 When the HTTP server is configured with an audit destination, it fails closed
 with HTTP 503 if the audit file cannot be verified or written. This prevents

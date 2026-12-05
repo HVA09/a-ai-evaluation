@@ -29,15 +29,23 @@ def _record_hash(record: dict[str, Any]) -> str:
     return hashlib.sha256(_canonical(payload)).hexdigest()
 
 
+def _open_read(target: Path):
+    """Open an audit file without following a final-component symlink."""
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    return os.fdopen(os.open(target, flags), "r", encoding="utf-8")
+
+
 def verify_audit_log(path: str | Path) -> dict:
     """Verify the complete chain and return event count and final chain hash."""
     target = Path(path).expanduser()
+    if target.is_symlink():
+        raise RuntimeError("security audit log must not be a symbolic link")
     if not target.exists():
         return {"valid": True, "event_count": 0, "last_hash": GENESIS_HASH}
     previous = GENESIS_HASH
     count = 0
     try:
-        with target.open("r", encoding="utf-8") as stream:
+        with _open_read(target) as stream:
             for line_number, line in enumerate(stream, start=1):
                 if not line.endswith("\n"):
                     raise ValueError(f"incomplete audit record at line {line_number}")
@@ -53,7 +61,9 @@ def verify_audit_log(path: str | Path) -> dict:
                     "previous_hash", "event_hash",
                 }:
                     raise ValueError(f"invalid audit record at line {line_number}")
-                if (not isinstance(record["sequence"], int) or isinstance(record["sequence"], bool)
+                if (
+                    not isinstance(record["sequence"], int)
+                    or isinstance(record["sequence"], bool)
                     or record["sequence"] != count + 1
                     or record["previous_hash"] != previous
                     or not isinstance(record["timestamp"], str)
@@ -62,12 +72,15 @@ def verify_audit_log(path: str | Path) -> dict:
                     or not isinstance(record["actor"], str)
                     or not isinstance(record["details"], dict)
                     or not isinstance(record["event_hash"], str)
-                    or record["event_hash"] != _record_hash(record)):
+                    or record["event_hash"] != _record_hash(record)
+                ):
                     raise ValueError(f"audit chain verification failed at line {line_number}")
                 previous = record["event_hash"]
                 count += 1
     except (OSError, json.JSONDecodeError, ValueError, TypeError) as exc:
-        raise RuntimeError("security audit log is unreadable or integrity verification failed") from exc
+        raise RuntimeError(
+            "security audit log is unreadable or integrity verification failed"
+        ) from exc
     return {"valid": True, "event_count": count, "last_hash": previous}
 
 
@@ -88,7 +101,7 @@ def append_audit_event(
     details: dict[str, Any] | None = None,
     timestamp: datetime | None = None,
 ) -> dict:
-    """Append and fsync a chained event; refuse to extend a corrupt log."""
+    """Append and fsync a chained event; refuse corrupt logs and symlink targets."""
     if not isinstance(event_type, str) or not event_type or len(event_type) > 100:
         raise ValueError("event_type must contain 1 to 100 characters")
     if not isinstance(actor, str) or not actor or len(actor) > 200:
@@ -111,7 +124,7 @@ def append_audit_event(
         record["event_hash"] = _record_hash(record)
         encoded = _canonical(record) + b"\n"
         target.parent.mkdir(parents=True, exist_ok=True)
-        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(target, flags, 0o600)
         try:
             if hasattr(os, "fchmod"):
@@ -134,5 +147,8 @@ def read_audit_events(path: str | Path) -> list[dict]:
     target = Path(path).expanduser()
     if not target.exists():
         return []
-    with target.open("r", encoding="utf-8") as stream:
-        return [json.loads(line, object_pairs_hook=_unique_object) for line in stream]
+    try:
+        with _open_read(target) as stream:
+            return [json.loads(line, object_pairs_hook=_unique_object) for line in stream]
+    except OSError as exc:
+        raise RuntimeError("security audit log is unreadable or integrity verification failed") from exc

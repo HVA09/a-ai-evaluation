@@ -1,4 +1,5 @@
 import json
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 
@@ -57,6 +58,38 @@ def test_audit_rejects_incomplete_trailing_record(tmp_path):
         verify_audit_log(path)
 
 
+def test_audit_refuses_symbolic_link_targets(tmp_path):
+    real = tmp_path / "real-audit.jsonl"
+    append_audit_event(real, "trusted.event")
+    link = tmp_path / "audit-link.jsonl"
+    try:
+        link.symlink_to(real)
+    except (OSError, NotImplementedError):
+        pytest.skip("symbolic links are unavailable on this platform")
+    with pytest.raises(RuntimeError, match="symbolic link"):
+        verify_audit_log(link)
+    with pytest.raises(RuntimeError, match="symbolic link"):
+        append_audit_event(link, "must.not.be.written")
+    assert len(read_audit_events(real)) == 1
+
+
+def test_audit_concurrent_thread_appends_preserve_complete_chain(tmp_path):
+    path = tmp_path / "concurrent-audit.jsonl"
+    event_count = 48
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(
+            lambda index: append_audit_event(
+                path, "concurrent.test", actor=f"worker:{index}",
+                details={"index": index},
+            ),
+            range(event_count),
+        ))
+    events = read_audit_events(path)
+    assert len(events) == event_count
+    assert [event["sequence"] for event in events] == list(range(1, event_count + 1))
+    assert verify_audit_log(path)["event_count"] == event_count
+
+
 def test_key_and_session_lifecycle_events_never_include_secrets(tmp_path):
     audit = tmp_path / "audit.jsonl"
     keys = tmp_path / "keys.json"
@@ -66,7 +99,6 @@ def test_key_and_session_lifecycle_events_never_include_secrets(tmp_path):
     set_api_key_role(keys, key["key_id"], "viewer", audit_path=audit)
     revoke_session(sessions, session["session_id"], audit_path=audit)
     revoke_api_key(keys, key["key_id"], audit_path=audit)
-
     raw = audit.read_text()
     assert key["secret"] not in raw
     assert session["secret"] not in raw
@@ -78,7 +110,6 @@ def test_key_and_session_lifecycle_events_never_include_secrets(tmp_path):
 
 def test_audit_cli_verifies_and_lists_events(tmp_path, monkeypatch, capsys):
     from a_ai_evaluation.cli import main
-
     audit = tmp_path / "cli-audit.jsonl"
     monkeypatch.setenv("A_EVAL_AUDIT_LOG_FILE", str(audit))
     keys = tmp_path / "keys.json"
@@ -88,12 +119,10 @@ def test_audit_cli_verifies_and_lists_events(tmp_path, monkeypatch, capsys):
     ]) == 0
     created = json.loads(capsys.readouterr().out)
     assert created["role"] == "viewer"
-
     assert main(["audit", "verify"]) == 0
     verified = json.loads(capsys.readouterr().out)
     assert verified["valid"] is True
     assert verified["event_count"] == 1
-
     assert main(["audit", "list", "--limit", "5"]) == 0
     events = json.loads(capsys.readouterr().out)
     assert events[0]["event_type"] == "api_key.created"
@@ -104,19 +133,15 @@ def test_api_key_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypat
     keys = tmp_path / "keys.json"
     key = create_api_key(keys, "rollback-test", role="admin")
     original = keys.read_text()
-
     def fail_audit(*_args, **_kwargs):
         raise RuntimeError("audit unavailable")
-
     monkeypatch.setattr(api_keys, "append_audit_event", fail_audit)
     with pytest.raises(RuntimeError, match="audit unavailable"):
         revoke_api_key(keys, key["key_id"], audit_path=tmp_path / "audit.jsonl")
     assert keys.read_text() == original
-
     with pytest.raises(RuntimeError, match="audit unavailable"):
         set_api_key_role(keys, key["key_id"], "viewer", audit_path=tmp_path / "audit.jsonl")
     assert keys.read_text() == original
-
     with pytest.raises(RuntimeError, match="audit unavailable"):
         create_api_key(keys, "must-not-persist", role="viewer", audit_path=tmp_path / "audit.jsonl")
     assert keys.read_text() == original
@@ -128,15 +153,12 @@ def test_session_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypat
     key = create_api_key(keys, "session-rollback", role="admin")
     session = create_session(sessions, keys, key["secret"], now=1000)
     original = sessions.read_text()
-
     def fail_audit(*_args, **_kwargs):
         raise RuntimeError("audit unavailable")
-
     monkeypatch.setattr(sessions_module, "append_audit_event", fail_audit)
     with pytest.raises(RuntimeError, match="audit unavailable"):
         revoke_session(sessions, session["session_id"], audit_path=tmp_path / "audit.jsonl")
     assert sessions.read_text() == original
-
     with pytest.raises(RuntimeError, match="audit unavailable"):
         create_session(sessions, keys, key["secret"], audit_path=tmp_path / "audit.jsonl", now=2000)
     assert sessions.read_text() == original
@@ -144,14 +166,12 @@ def test_session_mutations_roll_back_when_audit_append_fails(tmp_path, monkeypat
 
 def test_audit_cli_verifies_and_lists_only_verified_events(tmp_path, capsys):
     from a_ai_evaluation.cli import main
-
     audit = tmp_path / "audit.jsonl"
     append_audit_event(audit, "login.failed", actor="client:127.0.0.1")
     assert main(["audit", "--store", str(audit), "verify"]) == 0
     verified = json.loads(capsys.readouterr().out)
     assert verified["valid"] is True
     assert verified["event_count"] == 1
-
     assert main(["audit", "--store", str(audit), "list", "--limit", "1"]) == 0
     listed = json.loads(capsys.readouterr().out)
     assert len(listed) == 1
@@ -160,7 +180,6 @@ def test_audit_cli_verifies_and_lists_only_verified_events(tmp_path, capsys):
 
 def test_audit_cli_rejects_invalid_limit(tmp_path):
     from a_ai_evaluation.cli import main
-
     audit = tmp_path / "audit.jsonl"
     with pytest.raises(SystemExit) as error:
         main(["audit", "--store", str(audit), "list", "--limit", "0"])
