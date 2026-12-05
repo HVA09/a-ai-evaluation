@@ -113,13 +113,18 @@ and is denied. No session is issued from a stale parent-key snapshot. This
 cross-store order is always API-key store then session store; code must not
 introduce the reverse order.
 
-Authentication is snapshot-based rather than request-cancellation: API-key
-authentication is authorized against the locked store snapshot it reads.
-Session authentication checks a locked session snapshot and then a locked
-parent-key snapshot; revocation or role changes committed after the relevant
-snapshot do not retroactively cancel an already-authorized in-flight request,
-but subsequent authentications observe the change. Session scope equality
-with the parent key is required at the parent snapshot.
+Authentication is snapshot-based rather than request-cancellation:
+API-key authentication is authorized against its locked store snapshot.
+Session authentication acquires the parent API-key lock first and then the
+session-store lock, reading both stores while those locks are held. This gives
+the decision one consistent cross-store snapshot and uses the same lock order
+as session creation. Session revocation or parent-key revocation/role changes
+must wait for an authentication already holding that snapshot; if the
+authentication gets the locks first, it may complete before the change.
+Changes committed after that authorization point do not retroactively cancel
+an already-authorized in-flight HTTP request, but subsequent authentications
+observe the change. Session scope equality with the parent key is required
+within the same snapshot.
 
 
 ## Transaction boundaries and crash recovery
