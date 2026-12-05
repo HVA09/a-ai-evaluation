@@ -1,5 +1,6 @@
 """Failure-oriented tests for operator-approved credential-store restore."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -143,7 +144,6 @@ def test_restore_is_idempotent_after_audit_append_before_marker_unlink(tmp_path,
             raise OSError("simulated crash before marker release")
         return original_unlink(path, *args, **kwargs)
 
-    from pathlib import Path
     monkeypatch.setattr(Path, "unlink", fail_pending_unlink)
     with pytest.raises(OSError, match="simulated crash"):
         recovery.restore_credential_store(store, backup, audit, store_name="api-key",
