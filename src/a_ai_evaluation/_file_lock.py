@@ -5,6 +5,7 @@ import os
 from contextlib import contextmanager
 from pathlib import Path
 
+
 @contextmanager
 def file_lock(target: str | Path):
     """Lock a sibling lock file for a local state transaction."""
