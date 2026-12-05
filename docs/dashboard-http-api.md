@@ -98,7 +98,9 @@ and aligned case IDs.
 - Missing or invalid bearer credentials on API routes return HTTP 401.
 - Invalid or incomplete query parameters return HTTP 400.
 - Unknown routes and missing records return HTTP 404.
-- Non-GET methods return HTTP 405; no write endpoints exist.
+- Non-GET methods on API routes require valid authentication and return HTTP 405; method rejection does not require an endpoint read scope. This includes standard and unsupported methods; no write endpoints exist.
+- A malformed or unreadable credential store fails authentication with the same generic HTTP 401 response rather than exposing parser, filesystem, or record details.
+- If audit persistence fails, the server returns HTTP 503 and logs only a generic event label; exception text and filesystem paths are not written to the application audit logger.
 - Storage failures return a generic HTTP 500 response without exposing local
   filesystem paths.
 - The API reads only the configured local stores. It does not invoke model
