@@ -14,7 +14,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from ._file_lock import file_lock
-from ._recovery import ensure_recovery_clear, mark_recovery_required
+from ._recovery import (
+    begin_store_transaction, ensure_recovery_clear, ensure_transaction_clear,
+    finish_store_transaction, mark_recovery_required,
+)
 from .audit import append_audit_event
 from .rbac import READ_SCOPES, ROLES, SCOPES, role_for_scopes, role_scopes, validate_role_scopes
 
@@ -29,6 +32,7 @@ def _digest(secret: str) -> str:
 def _read(path: str | Path) -> dict:
     target = Path(path).expanduser()
     ensure_recovery_clear(target, "API key")
+    ensure_transaction_clear(target, "API key")
     if target.is_symlink():
         raise RuntimeError("API key store must not be a symbolic link")
     try:
@@ -135,6 +139,7 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
     secret = "aeval_" + secrets.token_urlsafe(36)
     target = Path(path).expanduser()
     with _LOCK, file_lock(path):
+        ensure_transaction_clear(target, "API key")
         existed = target.exists()
         data = _read(target) if existed else {"schema_version": SCHEMA_VERSION, "keys": []}
         original_data = copy.deepcopy(data)
@@ -145,8 +150,11 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
             "created_at": datetime.now(UTC).isoformat(),
         }
         data["keys"].append(record)
-        _write(target, data, create=not target.exists())
-        if audit_path is not None:
+        if audit_path is None:
+            _write(target, data, create=not target.exists())
+        else:
+            begin_store_transaction(target, "api-key", "api_key.created")
+            _write(target, data, create=not target.exists())
             try:
                 append_audit_event(audit_path, "api_key.created", actor="local_cli",
                                    details={"key_id": key_id, "name": name.strip(), "role": role,
@@ -160,7 +168,9 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
                 except Exception as rollback_error:
                     mark_recovery_required(target, "api-key")
                     raise RuntimeError("API key store rollback failed; store quarantined") from rollback_error
+                # Keep pending: append may have reached disk before fsync failed.
                 raise
+            finish_store_transaction(target)
     return {"key_id": key_id, "name": name.strip(), "secret": secret, "role": role, "scopes": sorted(selected)}
 
 
@@ -180,9 +190,12 @@ def revoke_api_key(path: str | Path, key_id: str, *, audit_path: str | Path | No
         if not matches:
             raise KeyError("unknown API key ID")
         matches[0]["revoked"] = True
-        _write(path, data)
         safe_record = {key: value for key, value in matches[0].items() if key != "token_sha256"}
-        if audit_path is not None:
+        if audit_path is None:
+            _write(path, data)
+        else:
+            begin_store_transaction(path, "api-key", "api_key.revoked")
+            _write(path, data)
             try:
                 append_audit_event(audit_path, "api_key.revoked", actor="local_cli",
                                    details={"key_id": key_id, "role": safe_record.get("role")})
@@ -193,6 +206,7 @@ def revoke_api_key(path: str | Path, key_id: str, *, audit_path: str | Path | No
                     mark_recovery_required(path, "api-key")
                     raise RuntimeError("API key store rollback failed; store quarantined") from rollback_error
                 raise
+            finish_store_transaction(path)
         return safe_record
 
 
@@ -213,9 +227,12 @@ def set_api_key_role(path: str | Path, key_id: str, role: str,
         old_role = record.get("role", "custom")
         record["role"] = role
         record["scopes"] = role_scopes(role)
-        _write(path, data)
         safe_record = {key: value for key, value in record.items() if key != "token_sha256"}
-        if audit_path is not None:
+        if audit_path is None:
+            _write(path, data)
+        else:
+            begin_store_transaction(path, "api-key", "api_key.role_changed")
+            _write(path, data)
             try:
                 append_audit_event(audit_path, "api_key.role_changed", actor="local_cli",
                                    details={"key_id": key_id, "old_role": old_role, "new_role": role})
@@ -226,6 +243,7 @@ def set_api_key_role(path: str | Path, key_id: str, role: str,
                     mark_recovery_required(path, "api-key")
                     raise RuntimeError("API key store rollback failed; store quarantined") from rollback_error
                 raise
+            finish_store_transaction(path)
         return safe_record
 
 
