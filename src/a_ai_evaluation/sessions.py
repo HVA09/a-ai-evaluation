@@ -22,7 +22,8 @@ from ._recovery import (
     mark_recovery_required,
 )
 from .api_keys import _LOCK as _API_KEYS_LOCK
-from .api_keys import _identify_api_key_locked, list_api_keys
+from .api_keys import _read as _read_api_keys_locked
+from .api_keys import _identify_api_key_locked
 from .audit import append_audit_event
 
 _LOCK = threading.RLock()
@@ -189,9 +190,13 @@ def authenticate_session(path: str | Path, api_keys_file: str | Path, supplied: 
         return None
     candidate = _digest(supplied)
     timestamp = time.time() if now is None else now
-    with _LOCK, file_lock(path):
-        data = _read(path)
-    parent_keys = {item["key_id"]: item for item in list_api_keys(api_keys_file)}
+    # Use one consistent cross-store snapshot. Lock order matches session
+    # creation: parent API-key store first, then session store.
+    with _API_KEYS_LOCK, file_lock(api_keys_file):
+        parent_data = _read_api_keys_locked(api_keys_file)
+        with _LOCK, file_lock(path):
+            data = _read(path)
+        parent_keys = {item["key_id"]: item for item in parent_data["keys"]}
     matched = None
     for item in data["sessions"]:
         equal = hmac.compare_digest(candidate, item["token_sha256"])
