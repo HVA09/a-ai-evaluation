@@ -14,7 +14,10 @@ import time
 from pathlib import Path
 
 from ._file_lock import file_lock
-from ._recovery import ensure_recovery_clear, mark_recovery_required
+from ._recovery import (
+    begin_store_transaction, ensure_recovery_clear, ensure_transaction_clear,
+    finish_store_transaction, mark_recovery_required,
+)
 from .api_keys import identify_api_key, list_api_keys
 from .audit import append_audit_event
 
@@ -31,6 +34,7 @@ def _digest(secret: str) -> str:
 def _read(path: str | Path) -> dict:
     target = Path(path).expanduser()
     ensure_recovery_clear(target, "session")
+    ensure_transaction_clear(target, "session")
     if target.is_symlink():
         raise RuntimeError("session store must not be a symbolic link")
     try:
@@ -129,6 +133,7 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
     secret = "aesess_" + secrets.token_urlsafe(36)
     target = Path(path).expanduser()
     with _LOCK, file_lock(path):
+        ensure_transaction_clear(target, "session")
         existed = target.exists()
         if existed:
             data = _read(target)
@@ -143,8 +148,11 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
             "revoked": False,
         }
         data["sessions"].append(record)
-        _write(target, data)
-        if audit_path is not None:
+        if audit_path is None:
+            _write(target, data)
+        else:
+            begin_store_transaction(target, "session", "session.created")
+            _write(target, data)
             try:
                 append_audit_event(audit_path, "session.created", actor="local_cli",
                                    details={"session_id": session_id, "key_id": identity["key_id"],
@@ -158,7 +166,9 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
                 except Exception as rollback_error:
                     mark_recovery_required(target, "session")
                     raise RuntimeError("session store rollback failed; store quarantined") from rollback_error
+                # Keep pending: append may have reached disk before fsync failed.
                 raise
+            finish_store_transaction(target)
     return {
         "session_id": session_id, "secret": secret, "key_id": identity["key_id"],
         "scopes": identity["scopes"], "created_at": timestamp,
@@ -202,9 +212,12 @@ def revoke_session(path: str | Path, session_id: str, *,
         if not matches:
             raise KeyError("unknown session ID")
         matches[0]["revoked"] = True
-        _write(path, data)
         safe_record = {key: value for key, value in matches[0].items() if key != "token_sha256"}
-        if audit_path is not None:
+        if audit_path is None:
+            _write(path, data)
+        else:
+            begin_store_transaction(path, "session", "session.revoked")
+            _write(path, data)
             try:
                 append_audit_event(audit_path, "session.revoked", actor="local_cli",
                                    details={"session_id": session_id, "key_id": safe_record["key_id"]})
@@ -215,4 +228,5 @@ def revoke_session(path: str | Path, session_id: str, *,
                     mark_recovery_required(path, "session")
                     raise RuntimeError("session store rollback failed; store quarantined") from rollback_error
                 raise
+            finish_store_transaction(path)
         return safe_record
