@@ -10,7 +10,7 @@ from pathlib import Path
 
 from . import api_keys, sessions
 from ._file_lock import file_lock
-from ._recovery import _marker, _transaction_marker, _fsync_parent
+from ._recovery import _fsync_parent, _marker, _transaction_marker
 from .audit import append_audit_event, read_audit_events, verify_audit_log
 from .credential_recovery import _strict_marker
 
@@ -52,7 +52,7 @@ def _validate_backup(data: bytes, store_name: str, parent: Path) -> bytes:
     except (UnicodeError, json.JSONDecodeError, ValueError) as exc:
         raise RuntimeError("backup is not strict valid JSON") from exc
     if not isinstance(parsed, dict):
-        raise RuntimeError("backup must contain a JSON object")
+        raise TypeError("backup must contain a JSON object")
     fd, name = tempfile.mkstemp(prefix=".credential-backup-validation-", suffix=".json", dir=parent)
     temp = Path(name)
     try:
