@@ -738,3 +738,98 @@ def test_restore_rejects_backup_fingerprint_mismatch_on_retry(tmp_path):
     assert store.read_bytes() == original
     assert marker.exists()
     assert len(read_audit_events(audit)) == 1
+
+
+def _crash_during_restore(args):
+    """Terminate without Python cleanup at a selected durable-write boundary."""
+    import os
+    import a_ai_evaluation.credential_store_recovery as recovery
+
+    store, backup, audit, kind, stage = args
+    if stage == "before_replace":
+        real_replace = recovery.os.replace
+        def crash_before_replace(source, destination):
+            if Path(destination) == Path(store):
+                os._exit(81)
+            return real_replace(source, destination)
+        recovery.os.replace = crash_before_replace
+    elif stage == "after_replace_before_directory_fsync":
+        real_fsync_parent = recovery._fsync_parent
+        def crash_after_replace(path):
+            if Path(path) == Path(store):
+                os._exit(82)
+            return real_fsync_parent(path)
+        recovery._fsync_parent = crash_after_replace
+    elif stage == "before_audit_append":
+        recovery.append_audit_event = lambda *_args, **_kwargs: os._exit(83)
+    else:
+        raise AssertionError(f"unknown crash stage: {stage}")
+    recovery.restore_credential_store(
+        store, backup, audit, store_name=kind,
+        expected_transaction_id="a" * 32, actor="crash-test", confirm=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("kind", "stage", "exit_code"),
+    [
+        ("api-key", "before_replace", 81),
+        ("api-key", "after_replace_before_directory_fsync", 82),
+        ("api-key", "before_audit_append", 83),
+        ("session", "before_replace", 81),
+        ("session", "after_replace_before_directory_fsync", 82),
+        ("session", "before_audit_append", 83),
+    ],
+)
+def test_hard_process_exit_at_restore_boundaries_fails_closed_and_retries(
+    tmp_path, kind, stage, exit_code
+):
+    from multiprocessing import Process
+    from a_ai_evaluation.api_keys import authenticate_api_key, create_api_key
+    from a_ai_evaluation.sessions import authenticate_session, create_session
+
+    audit = tmp_path / "audit.jsonl"
+    if kind == "api-key":
+        store = tmp_path / "keys.json"
+        store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+        backup = _api_backup(tmp_path / "backup.json")
+        blocked = lambda: authenticate_api_key(store, "not-a-real-secret")
+        pending = _pending(store, kind=kind)
+    else:
+        keys = tmp_path / "parent-keys.json"
+        parent = create_api_key(keys, "crash-test-parent")
+        store = tmp_path / "sessions.json"
+        session = create_session(store, keys, parent["secret"], now=1000)
+        backup = tmp_path / "sessions-backup.json"
+        backup.write_bytes(store.read_bytes())
+        blocked = lambda: authenticate_session(store, keys, session["secret"], now=1001)
+        pending = _pending(store, kind=kind, event="session.revoked")
+    original = store.read_bytes()
+    process = Process(target=_crash_during_restore,
+        args=((str(store), str(backup), str(audit), kind, stage),))
+    process.start()
+    process.join(timeout=15)
+    if process.is_alive():
+        process.terminate()
+        process.join(timeout=5)
+        pytest.fail("crash worker did not terminate at the requested boundary")
+    assert process.exitcode == exit_code
+    assert pending.exists()
+    with pytest.raises(RuntimeError, match="interrupted transaction|quarantined"):
+        blocked()
+    if stage == "before_replace":
+        assert store.read_bytes() == original
+        assert list(tmp_path.glob(f".{store.name}.restore-*"))
+    else:
+        assert store.read_bytes() != original
+    # A successful retry proves the OS released the advisory lock on process death.
+    result = restore_credential_store(store, backup, audit, store_name=kind,
+        expected_transaction_id="a" * 32, actor="retry-operator", confirm=True)
+    assert result["status"] == "restored"
+    assert not pending.exists()
+    assert not _marker(store).exists()
+    assert len(read_audit_events(audit)) == 1
+    if kind == "api-key":
+        assert blocked() is None
+    else:
+        assert blocked() is not None
