@@ -374,3 +374,49 @@ def test_audited_mutation_marker_release_fsync_failure_stays_quarantined(
     monkeypatch.setattr(_recovery, "_fsync_parent", real_fsync_parent)
     # The durable marker remains for operator inspection; no automatic retry or clearing.
     assert pending.exists() or quarantine.exists()
+
+
+@pytest.mark.parametrize("link_kind", ["hard", "symbolic"])
+def test_file_lock_rejects_linked_lock_paths_without_changing_target(
+    tmp_path, link_kind
+):
+    import os
+
+    from a_ai_evaluation._file_lock import file_lock
+
+    target = tmp_path / "store.json"
+    linked = tmp_path / ".store.json.lock"
+    target.write_text("preserve permissions", encoding="utf-8")
+    original_mode = target.stat().st_mode & 0o777
+    if link_kind == "hard":
+        try:
+            os.link(target, linked)
+        except OSError:
+            pytest.skip("hard links are unavailable")
+    else:
+        try:
+            linked.symlink_to(target)
+        except (OSError, NotImplementedError):
+            pytest.skip("symbolic links are unavailable")
+
+    with pytest.raises(RuntimeError, match="symbolic link|hard-link aliases"):
+        with file_lock(target):
+            pytest.fail("unsafe lock path was accepted")
+
+    assert target.read_text(encoding="utf-8") == "preserve permissions"
+    assert target.stat().st_mode & 0o777 == original_mode
+
+
+def test_file_lock_rejects_non_regular_lock_path(tmp_path):
+    import os
+
+    from a_ai_evaluation._file_lock import file_lock
+
+    target = tmp_path / "store.json"
+    lock_path = tmp_path / ".store.json.lock"
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("named pipes are unavailable")
+    os.mkfifo(lock_path)
+    with pytest.raises(RuntimeError, match="regular file"):
+        with file_lock(target):
+            pytest.fail("non-regular lock path was accepted")
