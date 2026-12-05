@@ -71,3 +71,38 @@ def test_api_key_store_create_is_exclusive_and_does_not_overwrite(tmp_path):
         )
     assert target.read_bytes() == before
     assert api_keys.authenticate_api_key(target, first["secret"]) is not None
+
+
+def _multiprocess_create_key(args):
+    path, index = args
+    from a_ai_evaluation.api_keys import create_api_key
+    return create_api_key(path, f"process-{index}")["key_id"]
+
+
+def _multiprocess_append_audit(args):
+    path, index = args
+    from a_ai_evaluation.audit import append_audit_event
+    append_audit_event(path, "process.test", details={"index": index})
+
+
+def test_api_key_store_serializes_independent_process_updates(tmp_path):
+    from concurrent.futures import ProcessPoolExecutor
+    target = str(tmp_path / "process-keys.json")
+    count = 8
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        ids = list(pool.map(_multiprocess_create_key, [(target, i) for i in range(count)]))
+    assert len(set(ids)) == count
+    assert len(api_keys.list_api_keys(target)) == count
+
+
+def test_audit_serializes_independent_process_appends(tmp_path):
+    from concurrent.futures import ProcessPoolExecutor
+    from a_ai_evaluation.audit import read_audit_events, verify_audit_log
+    target = str(tmp_path / "process-audit.jsonl")
+    count = 12
+    with ProcessPoolExecutor(max_workers=4) as pool:
+        list(pool.map(_multiprocess_append_audit, [(target, i) for i in range(count)]))
+    events = read_audit_events(target)
+    assert len(events) == count
+    assert [event["sequence"] for event in events] == list(range(1, count + 1))
+    assert verify_audit_log(target)["event_count"] == count

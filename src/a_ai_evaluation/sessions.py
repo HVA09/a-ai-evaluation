@@ -15,6 +15,7 @@ from pathlib import Path
 
 from .api_keys import identify_api_key, list_api_keys
 from .audit import append_audit_event
+from ._file_lock import file_lock
 
 _LOCK = threading.RLock()
 SCHEMA_VERSION = "1.0"
@@ -124,7 +125,7 @@ def create_session(path: str | Path, api_keys_file: str | Path, api_key: str,
     timestamp = time.time() if now is None else now
     secret = "aesess_" + secrets.token_urlsafe(36)
     target = Path(path).expanduser()
-    with _LOCK:
+    with _LOCK, file_lock(path):
         existed = target.exists()
         if existed:
             data = _read(target)
@@ -164,7 +165,7 @@ def authenticate_session(path: str | Path, api_keys_file: str | Path, supplied: 
         return None
     candidate = _digest(supplied)
     timestamp = time.time() if now is None else now
-    with _LOCK:
+    with _LOCK, file_lock(path):
         data = _read(path)
     parent_keys = {item["key_id"]: item for item in list_api_keys(api_keys_file)}
     matched = None
@@ -179,7 +180,7 @@ def authenticate_session(path: str | Path, api_keys_file: str | Path, supplied: 
 
 
 def list_sessions(path: str | Path) -> list[dict]:
-    with _LOCK:
+    with _LOCK, file_lock(path):
         data = _read(path)
     return [{key: value for key, value in item.items() if key != "token_sha256"}
             for item in data["sessions"]]
@@ -187,7 +188,7 @@ def list_sessions(path: str | Path) -> list[dict]:
 
 def revoke_session(path: str | Path, session_id: str, *,
                    audit_path: str | Path | None = None) -> dict:
-    with _LOCK:
+    with _LOCK, file_lock(path):
         data = _read(path)
         original_data = copy.deepcopy(data)
         matches = [item for item in data["sessions"] if item["session_id"] == session_id]

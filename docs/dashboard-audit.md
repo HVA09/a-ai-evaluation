@@ -92,3 +92,10 @@ and maintain protected backups. A failed write must be treated as an operation
 failure; do not manually edit credential JSON to recover a partially written
 store. Restore a known-good protected backup if the existing store fails
 validation.
+
+
+## Multi-process transaction isolation
+
+API-key and session store operations take an advisory lock on a sibling lock file for the full read/modify/write transaction. Audit verification, reading, and appending use the same locking discipline, preventing cooperating local processes from overwriting committed updates or allocating duplicate audit sequence numbers. Lock files are owner-only on POSIX and symbolic-link lock targets are rejected.
+
+The lock is advisory and every writer must follow this protocol. It is intended for local filesystems with working OS file-lock semantics, not NFS, cloud-synced folders, or multi-host storage. A process crash releases the OS lock; an incomplete audit record remains an integrity failure and is never automatically repaired. Lock files may remain on disk.

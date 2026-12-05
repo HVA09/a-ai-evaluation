@@ -11,6 +11,8 @@ import os
 import threading
 from datetime import UTC, datetime
 from pathlib import Path
+
+from ._file_lock import file_lock
 from typing import Any
 
 GENESIS_HASH = "0" * 64
@@ -35,7 +37,7 @@ def _open_read(target: Path):
     return os.fdopen(os.open(target, flags), "r", encoding="utf-8")
 
 
-def verify_audit_log(path: str | Path) -> dict:
+def _verify_audit_log_unlocked(path: str | Path) -> dict:
     """Verify the complete chain and return event count and final chain hash."""
     target = Path(path).expanduser()
     if target.is_symlink():
@@ -84,6 +86,14 @@ def verify_audit_log(path: str | Path) -> dict:
     return {"valid": True, "event_count": count, "last_hash": previous}
 
 
+
+def verify_audit_log(path: str | Path) -> dict:
+    """Verify a consistent snapshot while excluding cooperating appenders."""
+    target = Path(path).expanduser()
+    with _LOCK, file_lock(target):
+        return _verify_audit_log_unlocked(target)
+
+
 def _unique_object(pairs):
     result = {}
     for key, value in pairs:
@@ -111,8 +121,8 @@ def append_audit_event(
     if not isinstance(details, dict):
         raise TypeError("audit details must be an object")
     target = Path(path).expanduser()
-    with _LOCK:
-        state = verify_audit_log(target)
+    with _LOCK, file_lock(target):
+        state = _verify_audit_log_unlocked(target)
         record = {
             "sequence": state["event_count"] + 1,
             "timestamp": (timestamp or datetime.now(UTC)).astimezone(UTC).isoformat(),
@@ -143,12 +153,13 @@ def append_audit_event(
 
 def read_audit_events(path: str | Path) -> list[dict]:
     """Return verified events; never return unverified audit content."""
-    verify_audit_log(path)
     target = Path(path).expanduser()
-    if not target.exists():
-        return []
-    try:
-        with _open_read(target) as stream:
-            return [json.loads(line, object_pairs_hook=_unique_object) for line in stream]
+    with _LOCK, file_lock(target):
+        _verify_audit_log_unlocked(target)
+        if not target.exists():
+            return []
+        try:
+            with _open_read(target) as stream:
+                return [json.loads(line, object_pairs_hook=_unique_object) for line in stream]
     except OSError as exc:
         raise RuntimeError("security audit log is unreadable or integrity verification failed") from exc

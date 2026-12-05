@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from .audit import append_audit_event
+from ._file_lock import file_lock
 from .rbac import READ_SCOPES, ROLES, SCOPES, role_for_scopes, role_scopes, validate_role_scopes
 
 SCHEMA_VERSION = "1.0"
@@ -130,7 +131,7 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
         role = role_for_scopes(selected)
     secret = "aeval_" + secrets.token_urlsafe(36)
     target = Path(path).expanduser()
-    with _LOCK:
+    with _LOCK, file_lock(path):
         existed = target.exists()
         data = _read(target) if existed else {"schema_version": SCHEMA_VERSION, "keys": []}
         original_data = copy.deepcopy(data)
@@ -157,7 +158,7 @@ def create_api_key(path: str | Path, name: str, scopes=None, *, role: str | None
 
 
 def list_api_keys(path: str | Path) -> list[dict]:
-    with _LOCK:
+    with _LOCK, file_lock(path):
         data = _read(path)
     return [{key: value for key, value in item.items() if key != "token_sha256"} for item in data["keys"]]
 
@@ -165,7 +166,7 @@ def list_api_keys(path: str | Path) -> list[dict]:
 def revoke_api_key(path: str | Path, key_id: str, *, audit_path: str | Path | None = None) -> dict:
     if not isinstance(key_id, str) or not key_id:
         raise ValueError("key_id is required")
-    with _LOCK:
+    with _LOCK, file_lock(path):
         data = _read(path)
         original_data = copy.deepcopy(data)
         matches = [item for item in data["keys"] if item["key_id"] == key_id]
@@ -191,7 +192,7 @@ def set_api_key_role(path: str | Path, key_id: str, role: str,
         raise ValueError("role must be one of: admin, evaluator, viewer")
     if not isinstance(key_id, str) or not key_id:
         raise ValueError("key_id is required")
-    with _LOCK:
+    with _LOCK, file_lock(path):
         data = _read(path)
         original_data = copy.deepcopy(data)
         matches = [item for item in data["keys"] if item["key_id"] == key_id]
@@ -218,7 +219,7 @@ def authenticate_api_key(path: str | Path, supplied: str) -> list[str] | None:
     if not isinstance(supplied, str) or not supplied:
         return None
     candidate = _digest(supplied)
-    with _LOCK:
+    with _LOCK, file_lock(path):
         data = _read(path)
     matched = None
     for item in data["keys"]:
@@ -233,7 +234,7 @@ def identify_api_key(path: str | Path, supplied: str) -> dict | None:
     if not isinstance(supplied, str) or not supplied:
         return None
     candidate = _digest(supplied)
-    with _LOCK:
+    with _LOCK, file_lock(path):
         data = _read(path)
     match = None
     for item in data["keys"]:
