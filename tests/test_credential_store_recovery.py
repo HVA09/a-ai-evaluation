@@ -423,3 +423,111 @@ def test_restore_rejects_tampered_or_ambiguous_pending_markers(
     assert backup.read_bytes() == before_backup
     assert marker.read_text(encoding="utf-8") == marker_text
     assert not audit.exists()
+
+
+
+def _multiprocess_restore_attempt(args):
+    import traceback
+    store, backup, audit, start, results = args
+    from a_ai_evaluation.credential_store_recovery import restore_credential_store
+
+    start.wait(timeout=15)
+    try:
+        result = restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32, actor="parallel-operator", confirm=True,
+        )
+        results.put(("restored", result["backup_sha256"]))
+    except Exception as exc:
+        results.put((type(exc).__name__, str(exc)))
+
+
+def test_concurrent_restore_attempts_serialize_and_emit_one_recovery_event(tmp_path):
+    import multiprocessing
+
+    context = multiprocessing.get_context("fork")
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+    marker = _pending(store)
+    first = _api_backup(tmp_path / "backup-one.json")
+    second = tmp_path / "backup-two.json"
+    second.write_text(json.dumps({
+        "schema_version": "1.0",
+        "keys": [{
+            "key_id": "retired-key", "name": "retired", "token_sha256": "0" * 64,
+            "scopes": ["overview:read", "datasets:read", "experiments:read"],
+            "revoked": True, "created_at": "2026-01-01T00:00:00+00:00", "role": "viewer",
+        }],
+    }) + "\\n")
+    audit = tmp_path / "audit.jsonl"
+    start = context.Event()
+    results = context.Queue()
+    processes = [
+        context.Process(target=_multiprocess_restore_attempt,
+            args=((str(store), str(first), str(audit), start, results),)),
+        context.Process(target=_multiprocess_restore_attempt,
+            args=((str(store), str(second), str(audit), start, results),)),
+    ]
+    for process in processes:
+        process.start()
+    start.set()
+    outcomes = [results.get(timeout=20) for _ in processes]
+    for process in processes:
+        process.join(timeout=20)
+        assert process.exitcode == 0
+    assert sum(outcome[0] == "restored" for outcome in outcomes) == 1
+    assert sum(outcome[0] == "RuntimeError" for outcome in outcomes) == 1
+    assert "pending transaction marker is required" in next(
+        outcome[1] for outcome in outcomes if outcome[0] == "RuntimeError"
+    )
+    events = read_audit_events(audit)
+    assert [event["event_type"] for event in events] == ["credential_store.recovered"]
+    assert events[0]["details"]["transaction_id"] == "a" * 32
+    assert not marker.exists()
+    assert json.loads(store.read_text())["schema_version"] == "1.0"
+
+
+def test_authentication_reader_never_observes_partial_store_during_restore(
+    tmp_path, monkeypatch
+):
+    import threading
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+
+    import a_ai_evaluation.credential_store_recovery as recovery
+    from a_ai_evaluation.api_keys import authenticate_api_key
+
+    store = tmp_path / "keys.json"
+    store.write_text('{"schema_version":"1.0","keys":[]}\\n')
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    replace_entered = threading.Event()
+    allow_replace = threading.Event()
+    original_replace = recovery._atomic_replace
+
+    def paused_replace(target, content):
+        replace_entered.set()
+        if not allow_replace.wait(timeout=10):
+            raise TimeoutError("test did not release the replacement gate")
+        return original_replace(target, content)
+
+    monkeypatch.setattr(recovery, "_atomic_replace", paused_replace)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        restore_future = pool.submit(
+            recovery.restore_credential_store,
+            store, backup, audit,
+            store_name="api-key", expected_transaction_id="a" * 32,
+            actor="concurrency-test", confirm=True,
+        )
+        assert replace_entered.wait(timeout=10)
+        reader_future = pool.submit(authenticate_api_key, store, "not-a-real-secret")
+        time.sleep(0.1)
+        assert not reader_future.done(), "reader must serialize behind the restore lock"
+        allow_replace.set()
+        assert restore_future.result(timeout=10)["status"] == "restored"
+        assert reader_future.result(timeout=10) is None
+
+    assert json.loads(store.read_text()) == {"schema_version": "1.0", "keys": []}
+    assert not marker.exists()
+    assert len(read_audit_events(audit)) == 1
