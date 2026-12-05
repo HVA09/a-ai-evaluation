@@ -15,8 +15,11 @@ from pathlib import Path
 
 from ._file_lock import file_lock
 from ._recovery import (
-    begin_store_transaction, ensure_recovery_clear, ensure_transaction_clear,
-    finish_store_transaction, mark_recovery_required,
+    begin_store_transaction,
+    ensure_recovery_clear,
+    ensure_transaction_clear,
+    finish_store_transaction,
+    mark_recovery_required,
 )
 from .api_keys import identify_api_key, list_api_keys
 from .audit import append_audit_event
