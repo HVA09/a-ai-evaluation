@@ -34,6 +34,26 @@ fails closed and suppresses all credential inventory details.
   This tool never deletes, truncates, rotates, or rewrites audit evidence.
 - Protect credential stores and audit files with OS permissions, access
   controls, and independently protected backups.
+
+### Backup restore authenticity limitation
+
+The current credential-store backup recovery flow does not require an expected
+digest obtained from a source independent of the backup before its first
+restore. A locally calculated digest or a digest recorded by the same recovery
+process is not an independent trust anchor. Therefore, a different but
+structurally valid JSON backup may not be detected as a replacement by the
+current first-restore flow.
+
+File-type checks, size limits, strict JSON/schema validation, and local audit
+hash-chain verification remain useful integrity controls, but they do not
+establish cryptographic authenticity of the backup contents against this
+replacement scenario. Until independent expected-digest verification exists,
+do not claim that first restore is cryptographically authenticated.
+
+This is a separate security follow-up tracked in
+[Issue #2](https://github.com/HVA09/a-ai-evaluation/issues/2), which defines
+the trusted-digest source and positive, tampered, missing-digest, and
+wrong-digest acceptance tests.
 - Audit actor labels are caller-supplied attribution metadata, not proof of an
   authenticated human identity.
 - Local hash chaining detects modification within the available file but does
