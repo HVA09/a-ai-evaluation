@@ -21,6 +21,23 @@ A Core remains responsible for model access, provider adapters, orchestration, a
 
 No production integration is enabled by default.
 
+## Backup recovery trust limitation
+
+The current credential-store backup recovery flow validates the backup's file
+type, size, JSON structure, and store schema, but the first restore does not
+require an expected SHA-256 digest supplied through a separately trusted
+channel. A digest calculated from the backup being restored, or recorded by
+the same local recovery flow, is not an independent authenticity anchor.
+
+Consequently, the current first-restore path cannot establish cryptographic
+authenticity against replacement by a different but structurally valid
+credential-store JSON document. Schema validation and local audit-chain
+verification do not close this gap. Do not describe the current backup restore
+as cryptographically authenticated or protected against such replacement.
+
+Independent trusted-digest verification is tracked separately in
+[Security follow-up #2](https://github.com/HVA09/a-ai-evaluation/issues/2).
+
 ## Development
 
 Requires Python 3.11+.
