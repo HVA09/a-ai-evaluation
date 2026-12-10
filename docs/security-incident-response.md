@@ -36,6 +36,15 @@ The JSON actions provide a checklist, not automatic remediation. Operators
 must follow their organization's authorization and evidence-preservation
 procedures. Alerts are signals rather than proof of compromise.
 
+**Backup recovery limitation:** the current first-restore flow does not require
+an expected digest from a separately trusted source. A backup that has been
+replaced with a different but schema-valid JSON document may therefore pass
+the current structural checks. Local audit-chain verification does not prove
+the backup bytes are the intended original. Do not describe first restore as
+cryptographically authenticated unless an independently trusted expected
+digest is supplied and verified. See
+[Security follow-up #2](https://github.com/HVA09/a-ai-evaluation/issues/2).
+
 ## Safety boundaries
 
 - Read-only: no credentials, sessions, permissions, or network controls change.
