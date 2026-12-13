@@ -157,7 +157,7 @@ class _AuditTransaction:
             "previous_hash": state["last_hash"],
         }
         record["event_hash"] = _record_hash(record)
-        encoded = _canonical(record) + b"\\n"
+        encoded = _canonical(record) + b"\n"
         self.target.parent.mkdir(parents=True, exist_ok=True)
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
         fd = os.open(self.target, flags, 0o600)
