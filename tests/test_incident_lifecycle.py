@@ -222,8 +222,6 @@ def _multiprocess_transition(args):
         queue.put(("success", result))
     except ValueError as exc:
         queue.put(("rejected", str(exc)))
-    except Exception as exc:
-        queue.put(("error", repr(exc)))
 
 
 def _multiprocess_open(args):
