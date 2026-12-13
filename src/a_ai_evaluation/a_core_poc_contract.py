@@ -104,7 +104,10 @@ def validate_poc_request(payload: object) -> Mapping[str, Any]:
 
 def validate_poc_response(payload: object) -> Mapping[str, Any]:
     """Validate the observed mock response; usage remains character counts, not tokens."""
-    response = _object("response", payload, {"requestId", "model", "output", "usage"})
+    response = _object("response", payload, {"version", "requestId", "model", "output", "usage"})
+    _string("version", response["version"])
+    if response["version"] != POC_CONTRACT_VERSION:
+        raise ValueError(f"unsupported PoC contract version: {response['version']}")
     _string("requestId", response["requestId"])
     _string("model", response["model"])
     if not isinstance(response["output"], str):
