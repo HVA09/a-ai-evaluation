@@ -27,8 +27,14 @@ Only A Core can enforce those security decisions.
 
 ## Response envelope
 
-The observed mock response contains `requestId`, `model`, `output`, and `usage`.
-The usage object contains `inputCharacters` and `outputCharacters`. These are character
+The observed Python PoC response envelope contains `version`, `requestId`, `model`, `output`, and `usage`.
+The `version` field is required and must equal the pinned PoC contract version `2026-12-01`.
+The usage object contains `inputCharacters` and `outputCharacters`.
+
+**Provenance note:** the monitor recorded the source-of-truth confirmation against A Core commit
+`a409adbaaa837223a906e0f525642c15cb932e9c` and the shared `gateway-wire-v1.json` fixture.
+This Evaluation-side compatibility note records that reported provenance only; it does not
+claim that this repository independently reviewed or changed A Core. These are character
 counts, not token counts. This module intentionally does not map them into
 `ModelResponse.input_tokens` or `output_tokens`.
 
