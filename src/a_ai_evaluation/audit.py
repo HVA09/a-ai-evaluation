@@ -10,6 +10,7 @@ import json
 import os
 import stat
 import threading
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -112,26 +113,41 @@ def _unique_object(pairs):
     return result
 
 
-def append_audit_event(
-    path: str | Path,
-    event_type: str,
-    *,
-    actor: str = "system",
-    details: dict[str, Any] | None = None,
-    timestamp: datetime | None = None,
-) -> dict:
-    """Append and fsync a chained event; refuse corrupt logs and symlink targets."""
-    if not isinstance(event_type, str) or not event_type or len(event_type) > 100:
-        raise ValueError("event_type must contain 1 to 100 characters")
-    if not isinstance(actor, str) or not actor or len(actor) > 200:
-        raise ValueError("actor must contain 1 to 200 characters")
-    if details is None:
-        details = {}
-    if not isinstance(details, dict):
-        raise TypeError("audit details must be an object")
-    target = Path(path).expanduser()
-    with _LOCK, file_lock(target):
-        state = _verify_audit_log_unlocked(target)
+class _AuditTransaction:
+    """Operations on one audit file while its process and file locks are held."""
+
+    def __init__(self, target: Path):
+        self.target = target
+
+    def read_events(self) -> list[dict]:
+        """Return verified events without reacquiring the file lock."""
+        _verify_audit_log_unlocked(self.target)
+        if not self.target.exists():
+            return []
+        try:
+            with _open_read(self.target) as stream:
+                return [json.loads(line, object_pairs_hook=_unique_object) for line in stream]
+        except OSError as exc:
+            raise RuntimeError("security audit log is unreadable or integrity verification failed") from exc
+
+    def append_event(
+        self,
+        event_type: str,
+        *,
+        actor: str = "system",
+        details: dict[str, Any] | None = None,
+        timestamp: datetime | None = None,
+    ) -> dict:
+        """Append and fsync an event without releasing this transaction's lock."""
+        if not isinstance(event_type, str) or not event_type or len(event_type) > 100:
+            raise ValueError("event_type must contain 1 to 100 characters")
+        if not isinstance(actor, str) or not actor or len(actor) > 200:
+            raise ValueError("actor must contain 1 to 200 characters")
+        if details is None:
+            details = {}
+        if not isinstance(details, dict):
+            raise TypeError("audit details must be an object")
+        state = _verify_audit_log_unlocked(self.target)
         record = {
             "sequence": state["event_count"] + 1,
             "timestamp": (timestamp or datetime.now(UTC)).astimezone(UTC).isoformat(),
@@ -141,10 +157,10 @@ def append_audit_event(
             "previous_hash": state["last_hash"],
         }
         record["event_hash"] = _record_hash(record)
-        encoded = _canonical(record) + b"\n"
-        target.parent.mkdir(parents=True, exist_ok=True)
+        encoded = _canonical(record) + b"\\n"
+        self.target.parent.mkdir(parents=True, exist_ok=True)
         flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND | getattr(os, "O_NOFOLLOW", 0)
-        fd = os.open(target, flags, 0o600)
+        fd = os.open(self.target, flags, 0o600)
         try:
             if hasattr(os, "fchmod"):
                 os.fchmod(fd, 0o600)
@@ -157,18 +173,33 @@ def append_audit_event(
             os.fsync(fd)
         finally:
             os.close(fd)
-    return record
+        return record
+
+
+@contextmanager
+def audit_transaction(path: str | Path):
+    """Serialize a read/validate/append lifecycle operation across threads and processes."""
+    target = Path(path).expanduser()
+    with _LOCK, file_lock(target):
+        yield _AuditTransaction(target)
+
+
+def append_audit_event(
+    path: str | Path,
+    event_type: str,
+    *,
+    actor: str = "system",
+    details: dict[str, Any] | None = None,
+    timestamp: datetime | None = None,
+) -> dict:
+    """Append and fsync a chained event; refuse corrupt logs and symlink targets."""
+    with audit_transaction(path) as transaction:
+        return transaction.append_event(
+            event_type, actor=actor, details=details, timestamp=timestamp
+        )
 
 
 def read_audit_events(path: str | Path) -> list[dict]:
     """Return verified events; never return unverified audit content."""
-    target = Path(path).expanduser()
-    with _LOCK, file_lock(target):
-        _verify_audit_log_unlocked(target)
-        if not target.exists():
-            return []
-        try:
-            with _open_read(target) as stream:
-                return [json.loads(line, object_pairs_hook=_unique_object) for line in stream]
-        except OSError as exc:
-            raise RuntimeError("security audit log is unreadable or integrity verification failed") from exc
+    with audit_transaction(path) as transaction:
+        return transaction.read_events()
