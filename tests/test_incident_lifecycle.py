@@ -1,4 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
+import multiprocessing
 from threading import Barrier
 
 import pytest
@@ -208,4 +209,87 @@ def test_concurrent_opens_of_same_incident_id_allow_exactly_one_writer(tmp_path)
     current = list_incident_cases(str(audit))
     assert len(current) == 1
     assert (current[0]["incident_id"], current[0]["revision"]) == ("CASE-RACE", 1)
+    assert verify_audit_log(audit)["event_count"] == 1
+
+
+def _multiprocess_transition(args):
+    path, barrier, queue, actor = args
+    try:
+        barrier.wait(timeout=10)
+        result = transition_incident_case(
+            path, "CASE-001", status="triaged", actor=actor, expected_revision=1,
+        )
+        queue.put(("success", result))
+    except ValueError as exc:
+        queue.put(("rejected", str(exc)))
+    except BaseException as exc:
+        queue.put(("error", repr(exc)))
+
+
+def _multiprocess_open(args):
+    path, barrier, queue, actor = args
+    try:
+        barrier.wait(timeout=10)
+        result = open_incident_case(
+            path, "CASE-MP", severity="high",
+            alert_code="repeated_authentication_failures", actor=actor,
+        )
+        queue.put(("success", result))
+    except ValueError as exc:
+        queue.put(("rejected", str(exc)))
+    except BaseException as exc:
+        queue.put(("error", repr(exc)))
+
+
+def _run_multiprocess_race(context, target, path, actors):
+    barrier = context.Barrier(len(actors))
+    queue = context.Queue()
+    processes = [
+        context.Process(target=target, args=((str(path), barrier, queue, actor),))
+        for actor in actors
+    ]
+    for process in processes:
+        process.start()
+    for process in processes:
+        process.join(timeout=20)
+        if process.is_alive():
+            process.terminate()
+            process.join(timeout=5)
+            pytest.fail("multiprocessing lifecycle worker did not finish")
+    assert [process.exitcode for process in processes] == [0] * len(processes)
+    outcomes = [queue.get(timeout=5) for _ in processes]
+    queue.close()
+    queue.join_thread()
+    assert all(kind != "error" for kind, _ in outcomes), outcomes
+    return outcomes
+
+
+def test_multiprocess_transitions_with_same_revision_allow_exactly_one_writer(tmp_path):
+    audit = tmp_path / "audit-multiprocess-transition.jsonl"
+    _open(audit)
+    context = multiprocessing.get_context("spawn")
+    outcomes = _run_multiprocess_race(
+        context, _multiprocess_transition, audit, ("process-a", "process-b")
+    )
+    assert [kind for kind, _ in outcomes].count("success") == 1
+    assert [kind for kind, _ in outcomes].count("rejected") == 1
+    assert "stale incident revision" in next(value for kind, value in outcomes if kind == "rejected")
+    current = list_incident_cases(str(audit))
+    assert len(current) == 1
+    assert (current[0]["status"], current[0]["revision"]) == ("triaged", 2)
+    assert verify_audit_log(audit)["event_count"] == 2
+
+
+def test_multiprocess_opens_of_same_incident_id_allow_exactly_one_writer(tmp_path):
+    audit = tmp_path / "audit-multiprocess-open.jsonl"
+    context = multiprocessing.get_context("spawn")
+    outcomes = _run_multiprocess_race(
+        context, _multiprocess_open, audit, ("process-a", "process-b")
+    )
+    assert [kind for kind, _ in outcomes].count("success") == 1
+    assert [kind for kind, _ in outcomes].count("rejected") == 1
+    assert "already exists" in next(value for kind, value in outcomes if kind == "rejected")
+    current = list_incident_cases(str(audit))
+    assert len(current) == 1
+    assert (current[0]["incident_id"], current[0]["revision"]) == ("CASE-MP", 1)
     assert verify_audit_log(audit)["event_count"] == 1
