@@ -87,6 +87,7 @@ def test_request_rejects_invalid_constraints():
 
 def test_response_validates_character_usage_without_calling_it_tokens():
     response = {
+        "version": POC_CONTRACT_VERSION,
         "requestId": "req-1",
         "model": "mock-model",
         "output": "hello",
@@ -100,7 +101,22 @@ def test_response_rejects_missing_or_unknown_fields_and_invalid_usage():
     with pytest.raises(ValueError, match="missing fields"):
         validate_poc_response({"requestId": "req-1"})
 
+    missing_version = {
+        "requestId": "req-1", "model": "mock-model", "output": "hello",
+        "usage": {"inputCharacters": 1, "outputCharacters": 2},
+    }
+    with pytest.raises(ValueError, match="missing fields.*version"):
+        validate_poc_response(missing_version)
+
+    unsupported_version = {
+        "version": "next", "requestId": "req-1", "model": "mock-model",
+        "output": "hello", "usage": {"inputCharacters": 1, "outputCharacters": 2},
+    }
+    with pytest.raises(ValueError, match="unsupported PoC contract version"):
+        validate_poc_response(unsupported_version)
+
     response = {
+        "version": POC_CONTRACT_VERSION,
         "requestId": "req-1",
         "model": "mock-model",
         "output": "hello",
