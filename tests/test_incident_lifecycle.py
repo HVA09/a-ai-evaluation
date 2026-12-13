@@ -154,7 +154,6 @@ def test_incident_cases_cli_supports_open_list_and_transition(tmp_path, capsys):
     assert listed[0]["revision"] == 2
 
 
-
 def test_concurrent_transitions_with_same_revision_allow_exactly_one_writer(tmp_path):
     audit = tmp_path / "audit.jsonl"
     _open(audit)
