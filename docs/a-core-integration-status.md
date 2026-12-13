@@ -1,22 +1,23 @@
 # A Core integration status
 
-## Evidence reviewed (read-only)
+## Historical PoC evidence (not current release or verification)
 
-Reviewed A Core's architecture and integration documents on the default branch, plus the
-`feat/python-gateway-parity-poc` branch at commit
-`36cb45b9640f323d9566dcaa83cd8e5ecb9109b6`.
+The following observations are retained as historical context only. They refer to the A Core
+feature branch `feat/python-gateway-parity-poc` at commit
+`36cb45b9640f323d9566dcaa83cd8e5ecb9109b6` and PoC CI run `47154637688`.
+That branch SHA and CI run are historical evidence, not validation of the current A Core
+default branch, a released service, or the current state of the PoC. This Evaluation-side
+document does not assert a fresh review of A Core.
 
-The feature branch contains a Python, standard-library-only, mock-only Gateway proof of
-concept under `poc/python/src/a_core_gateway`. Its branch README explicitly states that it
-makes no network calls, has no HTTP listener, uses no provider credentials, and is not
-production-ready. The A Core Python PoC pull request is still a draft and is not merged.
-
-The PoC CI run `47154637688` completed successfully. This validates the mock implementation
-and its tests only; it does not establish a deployed or authenticated service.
+The historical feature branch contained a Python, standard-library-only, mock-only Gateway
+proof of concept under `poc/python/src/a_core_gateway`. Its branch README stated that it made
+no network calls, had no HTTP listener, used no provider credentials, and was not
+production-ready. The associated PoC CI run completed successfully; that result validated
+only the mock implementation and its tests at that historical revision.
 
 ## Observed PoC wire shape (not a released API)
 
-The Python PoC's `wire.py` serializes a TypeScript-aligned camelCase request:
+The historical Python PoC's `wire.py` serialized a TypeScript-aligned camelCase request:
 
 - Required top-level fields: `version`, `requestId`, `caller`, `capability`, `grant`,
   `model`, and `input`.
@@ -25,10 +26,11 @@ The Python PoC's `wire.py` serializes a TypeScript-aligned camelCase request:
 - `input`: `prompt`.
 - Optional `constraints`: `timeoutMs`, `maxRetries`.
 
-The mock response shape is `requestId`, `model`, `output`, and nested `usage` containing
-`inputCharacters` and `outputCharacters`.
+The historical mock response shape is `version`, `requestId`, `model`, `output`, and
+nested `usage` containing `inputCharacters` and `outputCharacters`. The `version` field
+is required and must equal the pinned offline compatibility version `2026-12-01`.
 
-The Python PoC currently defines these normalized error codes:
+The historical Python PoC defined these normalized error codes:
 `INVALID_REQUEST`, `POLICY_DENIED`, `TIMEOUT`, `CANCELLED`,
 `PROVIDER_UNAVAILABLE`, and `CONCURRENCY_LIMIT`.
 
@@ -37,16 +39,16 @@ authentication mechanism, published schema, and error envelope remain unapproved
 
 ## Important integration gaps
 
-- There is no HTTP/network endpoint to call.
-- The PoC trusts caller and grant objects; it does not authenticate network callers or verify
-  cryptographic grant signatures.
-- Its response reports character counts, not token counts. A AI Evaluation must not relabel
+- There is no approved HTTP/network endpoint to call.
+- The historical PoC trusted caller and grant objects; it did not authenticate network callers
+  or verify cryptographic grant signatures.
+- Its response reported character counts, not token counts. A AI Evaluation must not relabel
   character counts as tokens.
-- The response has no trustworthy cost field. Evaluation cost must remain unknown (`None`).
-- The response does not include a normalized provider identifier; this must be supplied by a
+- The response had no trustworthy cost field. Evaluation cost must remain unknown (`None`).
+- The response did not include a normalized provider identifier; this must be supplied by a
   future explicit gateway contract or trusted adapter configuration, never guessed.
 - Latency must be measured at a clearly documented adapter boundary.
-- The PoC is on an unmerged draft branch and may change.
+- The PoC was on an unmerged draft branch at the cited historical revision and may have changed.
 
 ## Integration decision
 
@@ -74,13 +76,13 @@ conversations, secrets, attachments, or production records. Do not log raw promp
 default. Keep caller authentication, authorization, model allowlists, data policy, and budget
 enforcement in A Core.
 
-
 ## Offline PoC contract compatibility added in A AI Evaluation
 
-The `a_ai_evaluation.a_core_poc_contract` module now validates the observed camelCase
+The `a_ai_evaluation.a_core_poc_contract` module validates the observed camelCase
 request/response envelope in memory only. It pins the observed PoC version string
-`2026-12-01`, rejects missing/unknown envelope fields, validates the known primitive fields,
-and exposes the six observed error identifiers as an allowlist.
+`2026-12-01`; the response `version` field is required and must equal that value. The
+validator rejects missing/unknown envelope fields and validates the known primitive fields.
+It also exposes the six observed error identifiers as an allowlist.
 
 This is deliberately not a transport adapter. It performs no network I/O, has no endpoint or
 credential configuration, and does not authenticate caller/grant data. Response usage remains
