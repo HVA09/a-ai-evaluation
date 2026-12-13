@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from .audit import append_audit_event, read_audit_events
+from .audit import audit_transaction, read_audit_events
 
 _INCIDENT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$")
 _SEVERITIES = {"critical", "high", "medium", "low"}
@@ -32,10 +32,10 @@ def _validate_actor(actor: str) -> str:
     return actor.strip()
 
 
-def list_incident_cases(audit_path: str) -> list[dict[str, Any]]:
-    """Rebuild current case state from the verified append-only audit trail."""
+def _replay_incident_cases(events: list[dict]) -> list[dict[str, Any]]:
+    """Rebuild incident state from an already verified audit-event snapshot."""
     state: dict[str, dict[str, Any]] = {}
-    for event in read_audit_events(audit_path):
+    for event in events:
         if event["event_type"] not in _EVENT_TYPES:
             continue
         details = event["details"]
@@ -69,6 +69,11 @@ def list_incident_cases(audit_path: str) -> list[dict[str, Any]]:
     return sorted(state.values(), key=lambda case: (case["created_at"], case["incident_id"]))
 
 
+def list_incident_cases(audit_path: str) -> list[dict[str, Any]]:
+    """Rebuild current case state from the verified append-only audit trail."""
+    return _replay_incident_cases(read_audit_events(audit_path))
+
+
 def open_incident_case(
     audit_path: str,
     incident_id: str,
@@ -87,19 +92,23 @@ def open_incident_case(
         raise ValueError("alert_code must be a safe alert identifier")
     if owner is not None and (not isinstance(owner, str) or not owner.strip() or len(owner) > 100):
         raise ValueError("owner must contain 1 to 100 characters when provided")
-    cases = list_incident_cases(audit_path)
-    if any(case["incident_id"] == incident_id for case in cases):
-        raise ValueError("incident_id already exists")
-    append_audit_event(
-        audit_path, "incident.opened", actor=actor,
-        details={
-            "incident_id": incident_id,
-            "severity": severity,
-            "alert_code": alert_code,
-            **({"owner": owner.strip()} if owner is not None else {}),
-        },
-    )
-    return next(case for case in list_incident_cases(audit_path) if case["incident_id"] == incident_id)
+    with audit_transaction(audit_path) as transaction:
+        cases = _replay_incident_cases(transaction.read_events())
+        if any(case["incident_id"] == incident_id for case in cases):
+            raise ValueError("incident_id already exists")
+        transaction.append_event(
+            "incident.opened", actor=actor,
+            details={
+                "incident_id": incident_id,
+                "severity": severity,
+                "alert_code": alert_code,
+                **({"owner": owner.strip()} if owner is not None else {}),
+            },
+        )
+        return next(
+            case for case in _replay_incident_cases(transaction.read_events())
+            if case["incident_id"] == incident_id
+        )
 
 
 def transition_incident_case(
@@ -120,16 +129,25 @@ def transition_incident_case(
         raise ValueError("expected_revision must be a positive integer")
     if owner is not None and (not isinstance(owner, str) or not owner.strip() or len(owner) > 100):
         raise ValueError("owner must contain 1 to 100 characters when provided")
-    cases = {case["incident_id"]: case for case in list_incident_cases(audit_path)}
-    if incident_id not in cases:
-        raise KeyError(f"unknown incident_id: {incident_id}")
-    case = cases[incident_id]
-    if case["revision"] != expected_revision:
-        raise ValueError(f"stale incident revision: expected {case['revision']}, got {expected_revision}")
-    if status not in _TRANSITIONS[case["status"]]:
-        raise ValueError(f"transition from {case['status']} to {status} is not allowed")
-    details = {"incident_id": incident_id, "status": status}
-    if owner is not None:
-        details["owner"] = owner.strip()
-    append_audit_event(audit_path, "incident.transitioned", actor=actor, details=details)
-    return next(item for item in list_incident_cases(audit_path) if item["incident_id"] == incident_id)
+    with audit_transaction(audit_path) as transaction:
+        cases = {
+            case["incident_id"]: case
+            for case in _replay_incident_cases(transaction.read_events())
+        }
+        if incident_id not in cases:
+            raise KeyError(f"unknown incident_id: {incident_id}")
+        case = cases[incident_id]
+        if case["revision"] != expected_revision:
+            raise ValueError(
+                f"stale incident revision: expected {case['revision']}, got {expected_revision}"
+            )
+        if status not in _TRANSITIONS[case["status"]]:
+            raise ValueError(f"transition from {case['status']} to {status} is not allowed")
+        details = {"incident_id": incident_id, "status": status}
+        if owner is not None:
+            details["owner"] = owner.strip()
+        transaction.append_event("incident.transitioned", actor=actor, details=details)
+        return next(
+            item for item in _replay_incident_cases(transaction.read_events())
+            if item["incident_id"] == incident_id
+        )
