@@ -1,3 +1,6 @@
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 
 from a_ai_evaluation.audit import verify_audit_log
@@ -149,3 +152,61 @@ def test_incident_cases_cli_supports_open_list_and_transition(tmp_path, capsys):
     listed = json.loads(capsys.readouterr().out)
     assert listed[0]["incident_id"] == "CASE-CLI"
     assert listed[0]["revision"] == 2
+
+
+
+def test_concurrent_transitions_with_same_revision_allow_exactly_one_writer(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    _open(audit)
+    barrier = Barrier(2)
+
+    def transition(actor):
+        barrier.wait(timeout=5)
+        try:
+            result = transition_incident_case(
+                str(audit), "CASE-001", status="triaged", actor=actor,
+                expected_revision=1,
+            )
+            return ("success", result)
+        except ValueError as exc:
+            return ("rejected", str(exc))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(transition, ("analyst-a", "analyst-b")))
+
+    assert [kind for kind, _ in outcomes].count("success") == 1
+    assert [kind for kind, _ in outcomes].count("rejected") == 1
+    rejection = next(value for kind, value in outcomes if kind == "rejected")
+    assert "stale incident revision" in rejection
+    current = list_incident_cases(str(audit))
+    assert len(current) == 1
+    assert (current[0]["status"], current[0]["revision"]) == ("triaged", 2)
+    assert verify_audit_log(audit)["event_count"] == 2
+
+
+def test_concurrent_opens_of_same_incident_id_allow_exactly_one_writer(tmp_path):
+    audit = tmp_path / "audit.jsonl"
+    barrier = Barrier(2)
+
+    def open_case(actor):
+        barrier.wait(timeout=5)
+        try:
+            result = open_incident_case(
+                str(audit), "CASE-RACE", severity="high",
+                alert_code="repeated_authentication_failures", actor=actor,
+            )
+            return ("success", result)
+        except ValueError as exc:
+            return ("rejected", str(exc))
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        outcomes = list(pool.map(open_case, ("operator-a", "operator-b")))
+
+    assert [kind for kind, _ in outcomes].count("success") == 1
+    assert [kind for kind, _ in outcomes].count("rejected") == 1
+    rejection = next(value for kind, value in outcomes if kind == "rejected")
+    assert "already exists" in rejection
+    current = list_incident_cases(str(audit))
+    assert len(current) == 1
+    assert (current[0]["incident_id"], current[0]["revision"]) == ("CASE-RACE", 1)
+    assert verify_audit_log(audit)["event_count"] == 1
