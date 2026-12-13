@@ -128,6 +128,7 @@ def test_response_rejects_missing_or_unknown_fields_and_invalid_usage():
 
 def test_response_rejects_negative_and_boolean_character_counts():
     base = {
+        "version": POC_CONTRACT_VERSION,
         "requestId": "req-1",
         "model": "mock-model",
         "output": "hello",
