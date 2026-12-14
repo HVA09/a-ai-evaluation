@@ -8,7 +8,9 @@ import pytest
 
 from a_ai_evaluation._recovery import _marker, _transaction_marker
 from a_ai_evaluation.audit import append_audit_event, read_audit_events
-from a_ai_evaluation.credential_store_recovery import restore_credential_store as _restore_credential_store
+from a_ai_evaluation.credential_store_recovery import (
+    restore_credential_store as _restore_credential_store,
+)
 
 
 def restore_credential_store(store_path, backup_path, audit_path, **kwargs):
