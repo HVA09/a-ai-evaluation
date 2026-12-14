@@ -1,0 +1,16 @@
+[
+  {
+    "case_id": "smoke-001",
+    "prompt": "Reply with the word READY.",
+    "expected": "READY",
+    "tags": ["smoke", "format"],
+    "metadata": {"suite": "bootstrap"}
+  },
+  {
+    "case_id": "smoke-002",
+    "prompt": "What is 2 + 2?",
+    "expected": "4",
+    "tags": ["reasoning", "basic-math"],
+    "metadata": {"suite": "bootstrap"}
+  }
+]
