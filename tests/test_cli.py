@@ -321,9 +321,9 @@ def test_credential_restore_cli_requires_and_passes_trusted_digest(tmp_path, cap
         "transaction_id": "a" * 32,
         "store": "api-key",
         "event_type": "api_key.revoked",
-    }) + "\\n", encoding="utf-8")
+    }) + "\n", encoding="utf-8")
     backup = tmp_path / "backup.json"
-    backup.write_text(json.dumps({"schema_version": "1.0", "keys": []}) + "\\n", encoding="utf-8")
+    backup.write_text(json.dumps({"schema_version": "1.0", "keys": []}) + "\n", encoding="utf-8")
     audit = tmp_path / "audit.jsonl"
     base_args = [
         "credential-recovery", "restore",
