@@ -44,6 +44,8 @@ def test_restore_rejects_missing_or_wrong_trusted_digest_without_mutation(tmp_pa
     marker = _pending(store)
     backup = _api_backup(tmp_path / "backup.json")
     audit = tmp_path / "audit.jsonl"
+    append_audit_event(audit, "preexisting.audit.evidence")
+    before_audit = audit.read_bytes()
     before_backup = backup.read_bytes()
 
     with pytest.raises((RuntimeError, ValueError), match="trusted|SHA-256"):
@@ -56,7 +58,7 @@ def test_restore_rejects_missing_or_wrong_trusted_digest_without_mutation(tmp_pa
 
     assert store.read_bytes() == original
     assert marker.exists()
-    assert not audit.exists()
+    assert audit.read_bytes() == before_audit
     assert backup.read_bytes() == before_backup
 
 
