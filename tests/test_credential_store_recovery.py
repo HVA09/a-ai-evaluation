@@ -212,7 +212,7 @@ def test_restore_audit_append_failure_keeps_marker_and_quarantine(tmp_path, monk
 
     monkeypatch.setattr(recovery, "append_audit_event", fail)
     with pytest.raises(OSError, match="audit unavailable"):
-        recovery.restore_credential_store(store, backup, tmp_path / "audit.jsonl",
+        restore_credential_store(store, backup, tmp_path / "audit.jsonl",
             store_name="api-key", expected_transaction_id="a" * 32, actor="operator", confirm=True)
     assert marker.exists() and quarantine.exists()
 
@@ -234,12 +234,12 @@ def test_restore_is_idempotent_after_audit_append_before_marker_unlink(tmp_path,
 
     monkeypatch.setattr(Path, "unlink", fail_pending_unlink)
     with pytest.raises(OSError, match="simulated crash"):
-        recovery.restore_credential_store(store, backup, audit, store_name="api-key",
+        restore_credential_store(store, backup, audit, store_name="api-key",
             expected_transaction_id="a" * 32, actor="operator", confirm=True)
     assert marker.exists()
     monkeypatch.setattr(Path, "unlink", original_unlink)
 
-    result = recovery.restore_credential_store(store, backup, audit, store_name="api-key",
+    result = restore_credential_store(store, backup, audit, store_name="api-key",
         expected_transaction_id="a" * 32, actor="operator", confirm=True)
     assert result["status"] == "restored"
     assert len(read_audit_events(audit)) == 1
@@ -289,7 +289,7 @@ def test_marker_release_fsync_failure_restores_fail_closed_guard(
 
     monkeypatch.setattr(recovery, "_fsync_parent", fail_selected_sync)
     with pytest.raises(OSError, match="marker directory fsync failure"):
-        recovery.restore_credential_store(
+        restore_credential_store(
             store, backup, audit, store_name="api-key",
             expected_transaction_id="a" * 32, actor="operator", confirm=True,
         )
@@ -299,7 +299,7 @@ def test_marker_release_fsync_failure_restores_fail_closed_guard(
         authenticate_api_key(store, "not-a-real-secret")
 
     monkeypatch.setattr(recovery, "_fsync_parent", real_fsync_parent)
-    result = recovery.restore_credential_store(
+    result = restore_credential_store(
         store, backup, audit, store_name="api-key",
         expected_transaction_id="a" * 32, actor="operator", confirm=True,
     )
@@ -329,7 +329,9 @@ def _crash_after_recovery_audit_before_marker_release(args):
     Path.unlink = exit_before_pending_unlink
     restore_credential_store(
         store, backup, audit, store_name="api-key",
-        expected_transaction_id="a" * 32, actor="crash-test", confirm=True,
+        expected_transaction_id="a" * 32,
+        expected_backup_sha256=hashlib.sha256(Path(backup).read_bytes()).hexdigest(),
+        actor="crash-test", confirm=True,
     )
 
 
@@ -396,7 +398,7 @@ def test_session_authentication_stays_blocked_after_marker_release_fsync_failure
 
     monkeypatch.setattr(recovery, "_fsync_parent", fail_pending_release_sync)
     with pytest.raises(OSError, match="session marker directory fsync failure"):
-        recovery.restore_credential_store(
+        restore_credential_store(
             store, backup, audit, store_name="session",
             expected_transaction_id="a" * 32, actor="operator", confirm=True,
         )
@@ -406,7 +408,7 @@ def test_session_authentication_stays_blocked_after_marker_release_fsync_failure
         authenticate_session(store, keys, session["secret"], now=1001)
 
     monkeypatch.setattr(recovery, "_fsync_parent", real_fsync_parent)
-    result = recovery.restore_credential_store(
+    result = restore_credential_store(
         store, backup, audit, store_name="session",
         expected_transaction_id="a" * 32, actor="operator", confirm=True,
     )
@@ -521,7 +523,9 @@ def _multiprocess_restore_attempt(args):
     try:
         result = restore_credential_store(
             store, backup, audit, store_name="api-key",
-            expected_transaction_id="a" * 32, actor="parallel-operator", confirm=True,
+            expected_transaction_id="a" * 32,
+            expected_backup_sha256=hashlib.sha256(Path(backup).read_bytes()).hexdigest(),
+            actor="parallel-operator", confirm=True,
         )
         results.put(("restored", result["backup_sha256"]))
     except RuntimeError as exc:
@@ -601,7 +605,7 @@ def test_authentication_reader_never_observes_partial_store_during_restore(
     monkeypatch.setattr(recovery, "_atomic_replace", paused_replace)
     with ThreadPoolExecutor(max_workers=2) as pool:
         restore_future = pool.submit(
-            recovery.restore_credential_store,
+            restore_credential_store,
             store, backup, audit,
             store_name="api-key", expected_transaction_id="a" * 32,
             actor="concurrency-test", confirm=True,
@@ -637,7 +641,7 @@ def test_restore_serializes_external_audit_append_before_recovery_event(
         return real_append(path, event_type, **kwargs)
 
     monkeypatch.setattr(recovery, "append_audit_event", concurrent_append)
-    result = recovery.restore_credential_store(
+    result = restore_credential_store(
         store, backup, audit, store_name="api-key",
         expected_transaction_id="a" * 32, actor="restore-operator", confirm=True,
     )
@@ -672,7 +676,7 @@ def test_restore_fails_closed_if_audit_changes_after_initial_verification(
 
     monkeypatch.setattr(recovery, "append_audit_event", tamper_then_append)
     with pytest.raises(RuntimeError, match="integrity"):
-        recovery.restore_credential_store(
+        restore_credential_store(
             store, backup, audit, store_name="api-key",
             expected_transaction_id="a" * 32, actor="restore-operator", confirm=True,
         )
@@ -852,7 +856,7 @@ def _crash_during_restore(args):
         recovery.append_audit_event = lambda *_args, **_kwargs: os._exit(83)
     else:
         raise AssertionError(f"unknown crash stage: {stage}")
-    recovery.restore_credential_store(
+    restore_credential_store(
         store, backup, audit, store_name=kind,
         expected_transaction_id="a" * 32,
         expected_backup_sha256=hashlib.sha256(Path(backup).read_bytes()).hexdigest(),
