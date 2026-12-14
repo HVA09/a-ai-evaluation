@@ -58,6 +58,32 @@ def test_restore_rejects_missing_or_wrong_trusted_digest_without_mutation(tmp_pa
     assert backup.read_bytes() == before_backup
 
 
+
+def test_restore_rejects_tampered_schema_valid_backup_against_original_digest(tmp_path):
+    store = tmp_path / "keys.json"
+    original_store = b'{"schema_version":"1.0","keys":[]}\\n'
+    store.write_bytes(original_store)
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    original_backup = backup.read_bytes()
+    trusted_digest = hashlib.sha256(original_backup).hexdigest()
+    # Whitespace-only replacement remains valid JSON/schema but is not the
+    # exact byte sequence whose digest was independently recorded.
+    backup.write_bytes(original_backup + b" ")
+
+    with pytest.raises(RuntimeError, match="does not match"):
+        _restore_credential_store(
+            store, backup, tmp_path / "audit.jsonl", store_name="api-key",
+            expected_transaction_id="a" * 32,
+            expected_backup_sha256=trusted_digest,
+            actor="operator", confirm=True,
+        )
+
+    assert store.read_bytes() == original_store
+    assert marker.exists()
+    assert not (tmp_path / "audit.jsonl").exists()
+
+
 def test_restore_accepts_independently_supplied_digest_for_exact_backup_bytes(tmp_path):
     store = tmp_path / "keys.json"
     store.write_text("{}", encoding="utf-8")
