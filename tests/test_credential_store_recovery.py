@@ -546,7 +546,7 @@ def test_concurrent_restore_attempts_serialize_and_emit_one_recovery_event(tmp_p
             "scopes": ["overview:read", "datasets:read", "experiments:read"],
             "revoked": True, "created_at": "2026-01-01T00:00:00+00:00", "role": "viewer",
         }],
-    }) + "\\n")
+    }) + "\n")
     audit = tmp_path / "audit.jsonl"
     start = context.Event()
     results = context.Queue()
