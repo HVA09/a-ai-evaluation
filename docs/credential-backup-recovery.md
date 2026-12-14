@@ -60,6 +60,10 @@ the same write access.
 - The recovery audit event records both the normalized backup fingerprint and
   the trusted raw-byte SHA-256 used for the restore. A retry must present the
   same trusted digest.
+- A recovery event written by an older version without
+  `trusted_backup_sha256` cannot be retried automatically under this policy.
+  Keep the store quarantined and require manual review; do not infer a trusted
+  digest from the old normalized fingerprint.
 - SHA-256 alone does not protect the trust source. If an attacker can alter both
   the backup and its independently stored digest, authenticity is lost. Use a
   signed manifest or access-controlled system whose trust boundary is separate
