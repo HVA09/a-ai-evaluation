@@ -218,8 +218,6 @@ def test_restore_audit_append_failure_keeps_marker_and_quarantine(tmp_path, monk
 
 
 def test_restore_is_idempotent_after_audit_append_before_marker_unlink(tmp_path, monkeypatch):
-    import a_ai_evaluation.credential_store_recovery as recovery
-
     store = tmp_path / "keys.json"
     store.write_text("{}")
     marker = _pending(store)
