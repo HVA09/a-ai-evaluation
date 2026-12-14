@@ -21,22 +21,19 @@ A Core remains responsible for model access, provider adapters, orchestration, a
 
 No production integration is enabled by default.
 
-## Backup recovery trust limitation
+## Credential backup recovery trust
 
-The current credential-store backup recovery flow validates the backup's file
-type, size, JSON structure, and store schema, but the first restore does not
-require an expected SHA-256 digest supplied through a separately trusted
-channel. A digest calculated from the backup being restored, or recorded by
-the same local recovery flow, is not an independent authenticity anchor.
+Credential-store restore now requires an independently obtained SHA-256
+digest for the exact backup bytes. The digest is checked before backup JSON
+parsing or live-store replacement; missing, malformed, or mismatched values
+fail closed. A digest calculated from the candidate backup at restore time is
+not independent and provides no authenticity guarantee. Protect the digest
+separately from the backup and retrieve it through a trusted channel.
 
-Consequently, the current first-restore path cannot establish cryptographic
-authenticity against replacement by a different but structurally valid
-credential-store JSON document. Schema validation and local audit-chain
-verification do not close this gap. Do not describe the current backup restore
-as cryptographically authenticated or protected against such replacement.
-
-Independent trusted-digest verification is tracked separately in
-[Security follow-up #2](https://github.com/HVA09/a-ai-evaluation/issues/2).
+See [Credential Backup Recovery](docs/credential-backup-recovery.md) for the
+trust model and operator workflow, and [Security follow-up #2](https://github.com/HVA09/a-ai-evaluation/issues/2)
+for the acceptance criteria. This does not protect against an attacker who
+can alter both the backup and its supposedly independent trust source.
 
 ## Development
 
