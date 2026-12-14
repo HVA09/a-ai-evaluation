@@ -1,4 +1,5 @@
 """Failure-oriented tests for operator-approved credential-store restore."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,16 @@ import pytest
 
 from a_ai_evaluation._recovery import _marker, _transaction_marker
 from a_ai_evaluation.audit import append_audit_event, read_audit_events
-from a_ai_evaluation.credential_store_recovery import restore_credential_store
+from a_ai_evaluation.credential_store_recovery import restore_credential_store as _restore_credential_store
+
+
+def restore_credential_store(store_path, backup_path, audit_path, **kwargs):
+    """Supply the fixture's independently captured digest for ordinary success-path tests."""
+    kwargs.setdefault(
+        "expected_backup_sha256",
+        hashlib.sha256(Path(backup_path).read_bytes()).hexdigest(),
+    )
+    return _restore_credential_store(store_path, backup_path, audit_path, **kwargs)
 
 
 def _pending(store, *, kind="api-key", tx="a" * 32, event="api_key.revoked"):
@@ -21,6 +31,55 @@ def _pending(store, *, kind="api-key", tx="a" * 32, event="api_key.revoked"):
 def _api_backup(path):
     path.write_text(json.dumps({"schema_version": "1.0", "keys": []}) + "\n")
     return path
+
+
+
+@pytest.mark.parametrize("bad_digest", [None, "0" * 64, "not-a-digest"])
+def test_restore_rejects_missing_or_wrong_trusted_digest_without_mutation(tmp_path, bad_digest):
+    store = tmp_path / "keys.json"
+    original = b'{"schema_version":"1.0","keys":[]}\\n'
+    store.write_bytes(original)
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    before_backup = backup.read_bytes()
+
+    with pytest.raises((RuntimeError, ValueError), match="trusted|SHA-256"):
+        _restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32,
+            expected_backup_sha256=bad_digest,
+            actor="operator", confirm=True,
+        )
+
+    assert store.read_bytes() == original
+    assert marker.exists()
+    assert not audit.exists()
+    assert backup.read_bytes() == before_backup
+
+
+def test_restore_accepts_independently_supplied_digest_for_exact_backup_bytes(tmp_path):
+    store = tmp_path / "keys.json"
+    store.write_text("{}", encoding="utf-8")
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    trusted_digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+
+    result = _restore_credential_store(
+        store, backup, audit, store_name="api-key",
+        expected_transaction_id="a" * 32,
+        expected_backup_sha256=trusted_digest,
+        actor="operator", confirm=True,
+    )
+
+    assert result["status"] == "restored"
+    assert json.loads(store.read_text(encoding="utf-8")) == {
+        "schema_version": "1.0", "keys": [],
+    }
+    event = read_audit_events(audit)[0]
+    assert event["details"]["trusted_backup_sha256"] == trusted_digest
+    assert not marker.exists()
 
 
 def test_restore_requires_explicit_confirmation(tmp_path):
@@ -767,7 +826,9 @@ def _crash_during_restore(args):
         raise AssertionError(f"unknown crash stage: {stage}")
     recovery.restore_credential_store(
         store, backup, audit, store_name=kind,
-        expected_transaction_id="a" * 32, actor="crash-test", confirm=True,
+        expected_transaction_id="a" * 32,
+        expected_backup_sha256=hashlib.sha256(Path(backup).read_bytes()).hexdigest(),
+        actor="crash-test", confirm=True,
     )
 
 
