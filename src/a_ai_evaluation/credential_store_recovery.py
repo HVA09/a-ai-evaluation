@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import stat
@@ -177,6 +178,7 @@ def restore_credential_store(
     *,
     store_name: str,
     expected_transaction_id: str,
+    expected_backup_sha256: str,
     actor: str,
     confirm: bool = False,
 ) -> dict:
@@ -191,6 +193,12 @@ def restore_credential_store(
         raise ValueError("expected transaction ID must be a 32-character lowercase hex value")
     if any(char not in "0123456789abcdef" for char in expected_transaction_id):
         raise ValueError("expected transaction ID must be a 32-character lowercase hex value")
+    if (
+        not isinstance(expected_backup_sha256, str)
+        or len(expected_backup_sha256) != 64
+        or any(char not in "0123456789abcdef" for char in expected_backup_sha256)
+    ):
+        raise ValueError("a trusted 64-character lowercase SHA-256 digest is required")
 
     target = Path(store_path).expanduser()
     backup = Path(backup_path).expanduser()
@@ -245,6 +253,10 @@ def restore_credential_store(
         if original_matches and original_matches[0].get("event_type") != marker["event_type"]:
             raise RuntimeError("audit event type conflicts with pending transaction")
         backup_bytes = _read_backup_bytes(backup)
+        supplied_digest = hashlib.sha256(backup_bytes).hexdigest()
+        if not hmac.compare_digest(supplied_digest, expected_backup_sha256):
+            raise RuntimeError("trusted backup SHA-256 does not match the supplied digest")
+        # Authenticate the exact bytes before parsing or schema-validating the backup.
         normalized = _validate_backup(backup_bytes, store_name, target.parent)
         backup_digest = hashlib.sha256(normalized).hexdigest()
         recovery_events = [
@@ -258,6 +270,11 @@ def restore_credential_store(
             raise RuntimeError("multiple recovery events already exist for this transaction")
         if recovery_events and recovery_events[0]["details"].get("backup_sha256") != backup_digest:
             raise RuntimeError("a recovery event already records a different backup; manual review required")
+        if (
+            recovery_events
+            and recovery_events[0]["details"].get("trusted_backup_sha256") != expected_backup_sha256
+        ):
+            raise RuntimeError("a recovery event does not match the trusted backup digest; manual review required")
 
         _atomic_replace(target, normalized)
         if not recovery_events:
@@ -269,6 +286,7 @@ def restore_credential_store(
                     "store": store_name,
                     "transaction_id": expected_transaction_id,
                     "backup_sha256": backup_digest,
+                    "trusted_backup_sha256": expected_backup_sha256,
                     "recovery_action": "restored_validated_backup",
                 },
             )
