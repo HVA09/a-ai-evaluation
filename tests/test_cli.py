@@ -1,3 +1,4 @@
+import hashlib
 import json
 
 from a_ai_evaluation.cli import main
@@ -304,3 +305,46 @@ def test_dashboard_cli_dispatches_to_local_http_server(monkeypatch, tmp_path):
         "host": "127.0.0.1",
         "port": 9000,
     }
+
+
+
+def test_credential_restore_cli_requires_and_passes_trusted_digest(tmp_path, capsys):
+    import pytest
+
+    from a_ai_evaluation._recovery import _transaction_marker
+
+    store = tmp_path / "keys.json"
+    store.write_text("{}", encoding="utf-8")
+    marker = _transaction_marker(store)
+    marker.write_text(json.dumps({
+        "version": 1,
+        "transaction_id": "a" * 32,
+        "store": "api-key",
+        "event_type": "api_key.revoked",
+    }) + "\\n", encoding="utf-8")
+    backup = tmp_path / "backup.json"
+    backup.write_text(json.dumps({"schema_version": "1.0", "keys": []}) + "\\n", encoding="utf-8")
+    audit = tmp_path / "audit.jsonl"
+    base_args = [
+        "credential-recovery", "restore",
+        "--store", str(store),
+        "--kind", "api-key",
+        "--backup", str(backup),
+        "--audit-store", str(audit),
+        "--expected-transaction-id", "a" * 32,
+        "--actor", "operator",
+        "--confirm-restore",
+    ]
+
+    with pytest.raises(SystemExit) as missing:
+        main(base_args)
+    assert missing.value.code == 2
+    assert marker.exists()
+    assert store.read_text(encoding="utf-8") == "{}"
+    assert not audit.exists()
+
+    digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+    assert main(base_args + ["--expected-backup-sha256", digest]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "restored"
+    assert not marker.exists()
