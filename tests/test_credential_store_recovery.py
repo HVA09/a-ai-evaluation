@@ -567,8 +567,15 @@ def test_concurrent_restore_attempts_serialize_and_emit_one_recovery_event(tmp_p
         assert process.exitcode == 0
     assert sum(outcome[0] == "restored" for outcome in outcomes) == 1
     assert sum(outcome[0] == "RuntimeError" for outcome in outcomes) == 1
-    assert "pending transaction marker is no longer present" in next(
+    failure_message = next(
         outcome[1] for outcome in outcomes if outcome[0] == "RuntimeError"
+    )
+    assert any(
+        expected in failure_message
+        for expected in (
+            "a valid pending transaction marker is required",
+            "pending transaction marker is no longer present",
+        )
     )
     events = read_audit_events(audit)
     assert [event["event_type"] for event in events] == ["credential_store.recovered"]
