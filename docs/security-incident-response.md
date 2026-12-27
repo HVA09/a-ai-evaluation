@@ -36,13 +36,15 @@ The JSON actions provide a checklist, not automatic remediation. Operators
 must follow their organization's authorization and evidence-preservation
 procedures. Alerts are signals rather than proof of compromise.
 
-**Backup recovery limitation:** the current first-restore flow does not require
-an expected digest from a separately trusted source. A backup that has been
-replaced with a different but schema-valid JSON document may therefore pass
-the current structural checks. Local audit-chain verification does not prove
-the backup bytes are the intended original. Do not describe first restore as
-cryptographically authenticated unless an independently trusted expected
-digest is supplied and verified. See
+**Backup recovery trust requirement:** restore requires a SHA-256 digest
+obtained independently of the candidate backup and verifies the exact bytes
+before parsing or replacing the live store. A missing or incorrect digest
+fails closed. Operators must retrieve the expected digest from a separately
+protected manifest or trusted inventory; calculating it from the candidate
+backup at restore time does not authenticate that backup. The control does not
+protect against an attacker who can alter both backup and trust source. Follow
+the [Credential Backup Recovery](credential-backup-recovery.md) workflow and
+retain the separate tracking record in
 [Security follow-up #2](https://github.com/HVA09/a-ai-evaluation/issues/2).
 
 ## Safety boundaries

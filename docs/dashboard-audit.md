@@ -258,20 +258,32 @@ repaired by rewriting or recomputing the chain.
 ## Operator-approved credential-store restore
 
 After running the read-only inspection command, an operator may restore a
-known-good protected backup with an explicit transaction ID and confirmation:
+known-good protected backup with an explicit transaction ID, an
+independently trusted digest, and confirmation:
 
     a-eval credential-recovery restore --kind api-key \
       --store .a-eval/api-keys.json --backup /secure-backups/api-keys.json \
-      --expected-transaction-id TRANSACTION_ID --actor incident-operator \
-      --confirm-restore
+      --expected-transaction-id TRANSACTION_ID \
+      --expected-backup-sha256 TRUSTED_DIGEST_FROM_PROTECTED_MANIFEST \
+      --actor incident-operator --confirm-restore
 
 Use `--kind session` and the corresponding session paths for session stores.
 The command refuses to proceed without the explicit confirmation flag, a
 matching pending transaction marker, the exact expected transaction ID, a
+valid independently obtained 64-character lowercase SHA-256 digest, a
 non-symlink regular backup, a valid store schema, and a fully verified audit
-chain. Backups larger than 16 MiB are rejected. Duplicate JSON keys, invalid
-constants, unsupported schemas, and malformed records are rejected. The
-backup is validated before the live store is replaced.
+chain. It hashes the exact opened backup bytes and compares the digest before
+parsing backup JSON or replacing the live store. Missing, malformed, and
+mismatched digests fail closed without changing the live store or audit log.
+Backups larger than 16 MiB are rejected. Duplicate JSON keys, invalid
+constants, unsupported schemas, and malformed records are rejected.
+
+The expected digest must come from a trust source independent of the backup,
+such as a separately protected inventory or signed manifest verified with a
+separately trusted key. Do not calculate the expected digest from the
+candidate backup at restore time or store it beside the backup under the same
+write permissions. See [Credential Backup Recovery](credential-backup-recovery.md)
+for the operator workflow and threat-model limits.
 
 Before recovery, the command also rejects path-name collisions and existing hard-link aliases among the live store, backup, and audit log (using filesystem device/inode identity). This prevents distinct path strings from silently referring to the same existing file. It is not protection against a hostile process that can replace parent-directory entries between validation and later opens; keep the containing directories writable only by the trusted operator/service account and do not treat this as a defense against a compromised filesystem namespace.
 
@@ -280,8 +292,8 @@ or infer which individual credentials should survive. Operators must choose
 a protected backup whose point-in-time contents are appropriate for the
 incident. The store remains guarded while the replacement is written. A
 `credential_store.recovered` event containing only store type, transaction
-identifier, operator attribution, recovery action, and SHA-256 backup
-fingerprint is appended to the verified audit chain before pending/quarantine
+identifier, operator attribution, recovery action, normalized backup
+fingerprint, and the independently trusted raw-byte SHA-256 digest is appended to the verified audit chain before pending/quarantine
 markers are removed. If audit append or marker release fails, remaining
 markers continue to block normal store use. Retrying the same recovery is
 idempotent when the already-recorded event identifies the same backup.

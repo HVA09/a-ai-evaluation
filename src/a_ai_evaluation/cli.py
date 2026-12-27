@@ -129,6 +129,10 @@ def build_parser() -> argparse.ArgumentParser:
     recovery_restore.add_argument("--backup", type=Path, required=True)
     recovery_restore.add_argument("--audit-store", type=Path, default=Path(os.environ.get("A_EVAL_AUDIT_LOG_FILE", ".a-eval/security-audit.jsonl")))
     recovery_restore.add_argument("--expected-transaction-id", required=True)
+    recovery_restore.add_argument(
+        "--expected-backup-sha256", required=True,
+        help="trusted SHA-256 of the exact backup bytes, obtained independently of the backup file",
+    )
     recovery_restore.add_argument("--actor", required=True, help="operator attribution label (not authentication)")
     recovery_restore.add_argument("--confirm-restore", action="store_true", help="acknowledge that the backup will replace the complete credential store")
 
@@ -257,6 +261,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _json_print(restore_credential_store(
                     args.store, args.backup, args.audit_store, store_name=args.kind,
                     expected_transaction_id=args.expected_transaction_id,
+                    expected_backup_sha256=args.expected_backup_sha256,
                     actor=args.actor, confirm=args.confirm_restore,
                 ))
         except (RuntimeError, OSError, ValueError, TypeError) as exc:

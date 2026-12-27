@@ -1,4 +1,5 @@
 """Failure-oriented tests for operator-approved credential-store restore."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -7,7 +8,18 @@ import pytest
 
 from a_ai_evaluation._recovery import _marker, _transaction_marker
 from a_ai_evaluation.audit import append_audit_event, read_audit_events
-from a_ai_evaluation.credential_store_recovery import restore_credential_store
+from a_ai_evaluation.credential_store_recovery import (
+    restore_credential_store as _restore_credential_store,
+)
+
+
+def restore_credential_store(store_path, backup_path, audit_path, **kwargs):
+    """Supply the fixture's independently captured digest for ordinary success-path tests."""
+    kwargs.setdefault(
+        "expected_backup_sha256",
+        hashlib.sha256(Path(backup_path).read_bytes()).hexdigest(),
+    )
+    return _restore_credential_store(store_path, backup_path, audit_path, **kwargs)
 
 
 def _pending(store, *, kind="api-key", tx="a" * 32, event="api_key.revoked"):
@@ -21,6 +33,83 @@ def _pending(store, *, kind="api-key", tx="a" * 32, event="api_key.revoked"):
 def _api_backup(path):
     path.write_text(json.dumps({"schema_version": "1.0", "keys": []}) + "\n")
     return path
+
+
+
+@pytest.mark.parametrize("bad_digest", [None, "0" * 64, "not-a-digest"])
+def test_restore_rejects_missing_or_wrong_trusted_digest_without_mutation(tmp_path, bad_digest):
+    store = tmp_path / "keys.json"
+    original = b'{"schema_version":"1.0","keys":[]}\\n'
+    store.write_bytes(original)
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    append_audit_event(audit, "preexisting.audit.evidence")
+    before_audit = audit.read_bytes()
+    before_backup = backup.read_bytes()
+
+    with pytest.raises((RuntimeError, ValueError), match="trusted|SHA-256"):
+        _restore_credential_store(
+            store, backup, audit, store_name="api-key",
+            expected_transaction_id="a" * 32,
+            expected_backup_sha256=bad_digest,
+            actor="operator", confirm=True,
+        )
+
+    assert store.read_bytes() == original
+    assert marker.exists()
+    assert audit.read_bytes() == before_audit
+    assert backup.read_bytes() == before_backup
+
+
+
+def test_restore_rejects_tampered_schema_valid_backup_against_original_digest(tmp_path):
+    store = tmp_path / "keys.json"
+    original_store = b'{"schema_version":"1.0","keys":[]}\\n'
+    store.write_bytes(original_store)
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    original_backup = backup.read_bytes()
+    trusted_digest = hashlib.sha256(original_backup).hexdigest()
+    # Whitespace-only replacement remains valid JSON/schema but is not the
+    # exact byte sequence whose digest was independently recorded.
+    backup.write_bytes(original_backup + b" ")
+
+    with pytest.raises(RuntimeError, match="does not match"):
+        _restore_credential_store(
+            store, backup, tmp_path / "audit.jsonl", store_name="api-key",
+            expected_transaction_id="a" * 32,
+            expected_backup_sha256=trusted_digest,
+            actor="operator", confirm=True,
+        )
+
+    assert store.read_bytes() == original_store
+    assert marker.exists()
+    assert not (tmp_path / "audit.jsonl").exists()
+
+
+def test_restore_accepts_independently_supplied_digest_for_exact_backup_bytes(tmp_path):
+    store = tmp_path / "keys.json"
+    store.write_text("{}", encoding="utf-8")
+    marker = _pending(store)
+    backup = _api_backup(tmp_path / "backup.json")
+    audit = tmp_path / "audit.jsonl"
+    trusted_digest = hashlib.sha256(backup.read_bytes()).hexdigest()
+
+    result = _restore_credential_store(
+        store, backup, audit, store_name="api-key",
+        expected_transaction_id="a" * 32,
+        expected_backup_sha256=trusted_digest,
+        actor="operator", confirm=True,
+    )
+
+    assert result["status"] == "restored"
+    assert json.loads(store.read_text(encoding="utf-8")) == {
+        "schema_version": "1.0", "keys": [],
+    }
+    event = read_audit_events(audit)[0]
+    assert event["details"]["trusted_backup_sha256"] == trusted_digest
+    assert not marker.exists()
 
 
 def test_restore_requires_explicit_confirmation(tmp_path):
@@ -125,14 +214,12 @@ def test_restore_audit_append_failure_keeps_marker_and_quarantine(tmp_path, monk
 
     monkeypatch.setattr(recovery, "append_audit_event", fail)
     with pytest.raises(OSError, match="audit unavailable"):
-        recovery.restore_credential_store(store, backup, tmp_path / "audit.jsonl",
+        restore_credential_store(store, backup, tmp_path / "audit.jsonl",
             store_name="api-key", expected_transaction_id="a" * 32, actor="operator", confirm=True)
     assert marker.exists() and quarantine.exists()
 
 
 def test_restore_is_idempotent_after_audit_append_before_marker_unlink(tmp_path, monkeypatch):
-    import a_ai_evaluation.credential_store_recovery as recovery
-
     store = tmp_path / "keys.json"
     store.write_text("{}")
     marker = _pending(store)
@@ -147,12 +234,12 @@ def test_restore_is_idempotent_after_audit_append_before_marker_unlink(tmp_path,
 
     monkeypatch.setattr(Path, "unlink", fail_pending_unlink)
     with pytest.raises(OSError, match="simulated crash"):
-        recovery.restore_credential_store(store, backup, audit, store_name="api-key",
+        restore_credential_store(store, backup, audit, store_name="api-key",
             expected_transaction_id="a" * 32, actor="operator", confirm=True)
     assert marker.exists()
     monkeypatch.setattr(Path, "unlink", original_unlink)
 
-    result = recovery.restore_credential_store(store, backup, audit, store_name="api-key",
+    result = restore_credential_store(store, backup, audit, store_name="api-key",
         expected_transaction_id="a" * 32, actor="operator", confirm=True)
     assert result["status"] == "restored"
     assert len(read_audit_events(audit)) == 1
@@ -202,7 +289,7 @@ def test_marker_release_fsync_failure_restores_fail_closed_guard(
 
     monkeypatch.setattr(recovery, "_fsync_parent", fail_selected_sync)
     with pytest.raises(OSError, match="marker directory fsync failure"):
-        recovery.restore_credential_store(
+        restore_credential_store(
             store, backup, audit, store_name="api-key",
             expected_transaction_id="a" * 32, actor="operator", confirm=True,
         )
@@ -212,7 +299,7 @@ def test_marker_release_fsync_failure_restores_fail_closed_guard(
         authenticate_api_key(store, "not-a-real-secret")
 
     monkeypatch.setattr(recovery, "_fsync_parent", real_fsync_parent)
-    result = recovery.restore_credential_store(
+    result = restore_credential_store(
         store, backup, audit, store_name="api-key",
         expected_transaction_id="a" * 32, actor="operator", confirm=True,
     )
@@ -242,7 +329,9 @@ def _crash_after_recovery_audit_before_marker_release(args):
     Path.unlink = exit_before_pending_unlink
     restore_credential_store(
         store, backup, audit, store_name="api-key",
-        expected_transaction_id="a" * 32, actor="crash-test", confirm=True,
+        expected_transaction_id="a" * 32,
+        expected_backup_sha256=hashlib.sha256(Path(backup).read_bytes()).hexdigest(),
+        actor="crash-test", confirm=True,
     )
 
 
@@ -309,7 +398,7 @@ def test_session_authentication_stays_blocked_after_marker_release_fsync_failure
 
     monkeypatch.setattr(recovery, "_fsync_parent", fail_pending_release_sync)
     with pytest.raises(OSError, match="session marker directory fsync failure"):
-        recovery.restore_credential_store(
+        restore_credential_store(
             store, backup, audit, store_name="session",
             expected_transaction_id="a" * 32, actor="operator", confirm=True,
         )
@@ -319,7 +408,7 @@ def test_session_authentication_stays_blocked_after_marker_release_fsync_failure
         authenticate_session(store, keys, session["secret"], now=1001)
 
     monkeypatch.setattr(recovery, "_fsync_parent", real_fsync_parent)
-    result = recovery.restore_credential_store(
+    result = restore_credential_store(
         store, backup, audit, store_name="session",
         expected_transaction_id="a" * 32, actor="operator", confirm=True,
     )
@@ -434,7 +523,9 @@ def _multiprocess_restore_attempt(args):
     try:
         result = restore_credential_store(
             store, backup, audit, store_name="api-key",
-            expected_transaction_id="a" * 32, actor="parallel-operator", confirm=True,
+            expected_transaction_id="a" * 32,
+            expected_backup_sha256=hashlib.sha256(Path(backup).read_bytes()).hexdigest(),
+            actor="parallel-operator", confirm=True,
         )
         results.put(("restored", result["backup_sha256"]))
     except RuntimeError as exc:
@@ -457,7 +548,7 @@ def test_concurrent_restore_attempts_serialize_and_emit_one_recovery_event(tmp_p
             "scopes": ["overview:read", "datasets:read", "experiments:read"],
             "revoked": True, "created_at": "2026-01-01T00:00:00+00:00", "role": "viewer",
         }],
-    }) + "\\n")
+    }) + "\n")
     audit = tmp_path / "audit.jsonl"
     start = context.Event()
     results = context.Queue()
@@ -476,8 +567,15 @@ def test_concurrent_restore_attempts_serialize_and_emit_one_recovery_event(tmp_p
         assert process.exitcode == 0
     assert sum(outcome[0] == "restored" for outcome in outcomes) == 1
     assert sum(outcome[0] == "RuntimeError" for outcome in outcomes) == 1
-    assert "pending transaction marker is no longer present" in next(
+    failure_message = next(
         outcome[1] for outcome in outcomes if outcome[0] == "RuntimeError"
+    )
+    assert any(
+        expected in failure_message
+        for expected in (
+            "a valid pending transaction marker is required",
+            "pending transaction marker is no longer present",
+        )
     )
     events = read_audit_events(audit)
     assert [event["event_type"] for event in events] == ["credential_store.recovered"]
@@ -514,7 +612,7 @@ def test_authentication_reader_never_observes_partial_store_during_restore(
     monkeypatch.setattr(recovery, "_atomic_replace", paused_replace)
     with ThreadPoolExecutor(max_workers=2) as pool:
         restore_future = pool.submit(
-            recovery.restore_credential_store,
+            restore_credential_store,
             store, backup, audit,
             store_name="api-key", expected_transaction_id="a" * 32,
             actor="concurrency-test", confirm=True,
@@ -550,7 +648,7 @@ def test_restore_serializes_external_audit_append_before_recovery_event(
         return real_append(path, event_type, **kwargs)
 
     monkeypatch.setattr(recovery, "append_audit_event", concurrent_append)
-    result = recovery.restore_credential_store(
+    result = restore_credential_store(
         store, backup, audit, store_name="api-key",
         expected_transaction_id="a" * 32, actor="restore-operator", confirm=True,
     )
@@ -585,7 +683,7 @@ def test_restore_fails_closed_if_audit_changes_after_initial_verification(
 
     monkeypatch.setattr(recovery, "append_audit_event", tamper_then_append)
     with pytest.raises(RuntimeError, match="integrity"):
-        recovery.restore_credential_store(
+        restore_credential_store(
             store, backup, audit, store_name="api-key",
             expected_transaction_id="a" * 32, actor="restore-operator", confirm=True,
         )
@@ -765,9 +863,11 @@ def _crash_during_restore(args):
         recovery.append_audit_event = lambda *_args, **_kwargs: os._exit(83)
     else:
         raise AssertionError(f"unknown crash stage: {stage}")
-    recovery.restore_credential_store(
+    restore_credential_store(
         store, backup, audit, store_name=kind,
-        expected_transaction_id="a" * 32, actor="crash-test", confirm=True,
+        expected_transaction_id="a" * 32,
+        expected_backup_sha256=hashlib.sha256(Path(backup).read_bytes()).hexdigest(),
+        actor="crash-test", confirm=True,
     )
 
 

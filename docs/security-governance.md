@@ -35,25 +35,25 @@ fails closed and suppresses all credential inventory details.
 - Protect credential stores and audit files with OS permissions, access
   controls, and independently protected backups.
 
-### Backup restore authenticity limitation
+### Credential backup authenticity
 
-The current credential-store backup recovery flow does not require an expected
-digest obtained from a source independent of the backup before its first
-restore. A locally calculated digest or a digest recorded by the same recovery
-process is not an independent trust anchor. Therefore, a different but
-structurally valid JSON backup may not be detected as a replacement by the
-current first-restore flow.
+Credential-store restore requires a 64-character lowercase SHA-256 digest
+obtained independently of the candidate backup. The implementation hashes
+the exact descriptor-read bytes and compares them with the supplied digest
+before parsing the backup or replacing the live store. Missing, malformed,
+and incorrect digests fail closed.
 
-File-type checks, size limits, strict JSON/schema validation, and local audit
-hash-chain verification remain useful integrity controls, but they do not
-establish cryptographic authenticity of the backup contents against this
-replacement scenario. Until independent expected-digest verification exists,
-do not claim that first restore is cryptographically authenticated.
+This control establishes authenticity only relative to the trust source.
+The digest must be protected separately from the backup (for example, in a
+separately administered immutable inventory or a signed manifest verified
+with a separately trusted key). Calculating the digest from the candidate
+backup at restore time, or storing it beside the backup under the same write
+permissions, does not create an independent trust anchor. An attacker able to
+alter both the backup and trust source can still defeat this control.
 
-This is a separate security follow-up tracked in
-[Issue #2](https://github.com/HVA09/a-ai-evaluation/issues/2), which defines
-the trusted-digest source and positive, tampered, missing-digest, and
-wrong-digest acceptance tests.
+See [Credential Backup Recovery](credential-backup-recovery.md) for the
+operator workflow and limitations. The implementation acceptance criteria
+are tracked in [Issue #2](https://github.com/HVA09/a-ai-evaluation/issues/2).
 - Audit actor labels are caller-supplied attribution metadata, not proof of an
   authenticated human identity.
 - Local hash chaining detects modification within the available file but does
